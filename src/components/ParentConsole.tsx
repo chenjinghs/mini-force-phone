@@ -3,7 +3,9 @@ import {
   Check,
   Clock,
   Download,
+  Maximize2,
   MessageSquarePlus,
+  Minimize2,
   PhoneCall,
   Radio,
   Settings,
@@ -35,6 +37,8 @@ interface ParentConsoleProps {
   onChangeSettings: (next: AppSettings) => void;
   onOpenSettings: () => void;
   onLaunchCall: () => void;
+  isFullscreen: boolean;
+  onToggleFullscreen: () => void;
 }
 
 const DELAY_OPTIONS = [
@@ -71,6 +75,8 @@ export const ParentConsole: React.FC<ParentConsoleProps> = ({
   onChangeSettings,
   onOpenSettings,
   onLaunchCall,
+  isFullscreen,
+  onToggleFullscreen,
 }) => {
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
 
@@ -135,9 +141,22 @@ export const ParentConsole: React.FC<ParentConsoleProps> = ({
                 className="h-10 px-3 rounded-2xl bg-sky-500/20 border border-sky-400/50 text-sky-200 text-xs font-bold flex items-center gap-1.5 active:scale-95"
               >
                 <Download className="w-4 h-4" />
-                安装到桌面
+                安装
               </button>
             )}
+            <button
+              type="button"
+              onClick={onToggleFullscreen}
+              className="w-10 h-10 rounded-2xl bg-slate-900 border border-slate-700/80 flex items-center justify-center text-slate-200 active:scale-95"
+              title={isFullscreen ? '退出全屏' : '进入全屏'}
+              aria-label={isFullscreen ? '退出全屏' : '进入全屏'}
+            >
+              {isFullscreen ? (
+                <Minimize2 className="w-4 h-4 text-sky-400" />
+              ) : (
+                <Maximize2 className="w-4 h-4" />
+              )}
+            </button>
             <button
               type="button"
               onClick={onOpenSettings}

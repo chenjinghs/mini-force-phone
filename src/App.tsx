@@ -35,6 +35,33 @@ interface WakeLockSentinelLike {
   release: () => Promise<void>;
 }
 
+async function enterFullscreen(): Promise<void> {
+  try {
+    const el = document.documentElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void>;
+    };
+    if (!document.fullscreenElement) {
+      if (el.requestFullscreen) {
+        await el.requestFullscreen({ navigationUI: 'hide' });
+      } else if (el.webkitRequestFullscreen) {
+        await el.webkitRequestFullscreen();
+      }
+    }
+  } catch {
+    // Ignore on browsers that restrict fullscreen
+  }
+}
+
+async function exitFullscreen(): Promise<void> {
+  try {
+    if (document.fullscreenElement && document.exitFullscreen) {
+      await document.exitFullscreen();
+    }
+  } catch {
+    // Ignore
+  }
+}
+
 export default function App() {
   const [screen, setScreen] = useState<AppScreen>('console');
   const [selectedAgent, setSelectedAgent] = useState<AgentId>('volt');
@@ -51,6 +78,7 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [showParentLock, setShowParentLock] = useState(false);
   const [remainingSeconds, setRemainingSeconds] = useState(0);
+  const [isFullscreen, setIsFullscreen] = useState(false);
 
   const countdownTimerRef = useRef<number | null>(null);
   const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
@@ -59,6 +87,35 @@ export default function App() {
   useEffect(() => {
     void fetchServerHealth().then(setHealth);
   }, []);
+
+  useEffect(() => {
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  // Block Android swipe-back / back-button & accidental refresh while in child-facing screens
+  useEffect(() => {
+    if (screen === 'console') return;
+
+    window.history.pushState({ m03gGuard: 1 }, '');
+    window.history.pushState({ m03gGuard: 2 }, '');
+
+    const onPopState = () => {
+      window.history.pushState({ m03gGuard: Date.now() }, '');
+    };
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+
+    window.addEventListener('popstate', onPopState);
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+      window.removeEventListener('beforeunload', onBeforeUnload);
+    };
+  }, [screen]);
 
   const updateSettings = useCallback((next: AppSettings) => {
     setSettings(next);
@@ -161,9 +218,10 @@ export default function App() {
   );
 
   const handleLaunchCall = useCallback(() => {
-    // Unlock mobile audio & ringtone right inside the parent's tap gesture!
+    // Unlock mobile audio & enter immersive fullscreen right inside the parent's tap gesture!
     soundEngine.unlock();
     ttsPlayer.unlock();
+    void enterFullscreen();
     void acquireWakeLock();
 
     // Pre-generate the opening line & TTS while counting down / ringing for 0ms pickup latency!
@@ -202,6 +260,7 @@ export default function App() {
     soundEngine.stopRingtone();
     soundEngine.playPickupCue();
     ttsPlayer.unlock();
+    void enterFullscreen();
     setScreen('incall');
   }, []);
 
@@ -220,9 +279,18 @@ export default function App() {
     soundEngine.stopRingtone();
     ttsPlayer.stop();
     releaseWakeLock();
+    void exitFullscreen();
     setShowParentLock(false);
     setScreen('console');
   }, [clearCountdown, releaseWakeLock]);
+
+  const handleToggleFullscreen = useCallback(() => {
+    if (document.fullscreenElement) {
+      void exitFullscreen();
+    } else {
+      void enterFullscreen();
+    }
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -250,6 +318,8 @@ export default function App() {
           onChangeSettings={updateSettings}
           onOpenSettings={() => setShowSettings(true)}
           onLaunchCall={handleLaunchCall}
+          isFullscreen={isFullscreen}
+          onToggleFullscreen={handleToggleFullscreen}
         />
       )}
 
