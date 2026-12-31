@@ -1,8 +1,14 @@
 name = "mini-force-comm"
+main = "worker/index.ts"
 compatibility_date = "2026-01-01"
-pages_build_output_dir = "dist"
 
-# 在 Cloudflare Pages 后台 Settings -> Environment Variables 配置以下密钥（更安全，手机无需填 Key）：
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*"]
+
+# 在 Cloudflare Workers 后台 Settings -> Variables and Secrets 配置以下密钥：
 # ZHIPU_API_KEY = "你的智谱开放平台标准通用 API Key"
 # SILICONFLOW_API_KEY = "可选：硅基流动 API Key"
 # CUSTOM_API_KEY = "可选：自定义 OpenAI 兼容 Key"
