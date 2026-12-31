@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Check,
   Clock,
+  Download,
   MessageSquarePlus,
   PhoneCall,
   Radio,
@@ -51,6 +52,11 @@ const TURN_OPTIONS = [
   { value: 0, label: '不限' },
 ];
 
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
 export const ParentConsole: React.FC<ParentConsoleProps> = ({
   selectedAgent,
   selectedPresetId,
@@ -66,6 +72,25 @@ export const ParentConsole: React.FC<ParentConsoleProps> = ({
   onOpenSettings,
   onLaunchCall,
 }) => {
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+
+  useEffect(() => {
+    const handler = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e as BeforeInstallPromptEvent);
+    };
+    window.addEventListener('beforeinstallprompt', handler);
+    return () => window.removeEventListener('beforeinstallprompt', handler);
+  }, []);
+
+  const handleInstallPwa = async () => {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    const res = await installPrompt.userChoice;
+    if (res.outcome === 'accepted') {
+      setInstallPrompt(null);
+    }
+  };
   const isCustomActive = customMissionText.trim().length > 0;
   const serverReady =
     (settings.provider === 'zhipu' && health.configured.zhipu) ||
@@ -102,14 +127,26 @@ export const ParentConsole: React.FC<ParentConsoleProps> = ({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onOpenSettings}
-            className="w-10 h-10 rounded-2xl bg-slate-900 border border-slate-700/80 flex items-center justify-center text-slate-200 active:scale-95"
-            aria-label="打开设置"
-          >
-            <Settings className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-2">
+            {installPrompt && (
+              <button
+                type="button"
+                onClick={() => void handleInstallPwa()}
+                className="h-10 px-3 rounded-2xl bg-sky-500/20 border border-sky-400/50 text-sky-200 text-xs font-bold flex items-center gap-1.5 active:scale-95"
+              >
+                <Download className="w-4 h-4" />
+                安装到桌面
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="w-10 h-10 rounded-2xl bg-slate-900 border border-slate-700/80 flex items-center justify-center text-slate-200 active:scale-95"
+              aria-label="打开设置"
+            >
+              <Settings className="w-5 h-5" />
+            </button>
+          </div>
         </header>
 
         {/* Child Nickname Quick Bar */}

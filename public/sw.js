@@ -1,9 +1,11 @@
-const CACHE_NAME = 'm03g-comm-v1';
+const CACHE_NAME = 'm03g-comm-v2';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(['/', '/manifest.json', '/icon-192.svg']))
+    caches.open(CACHE_NAME).then((cache) =>
+      cache.addAll(['/', '/manifest.json', '/icon-192.png', '/icon-512.png'])
+    )
   );
 });
 
