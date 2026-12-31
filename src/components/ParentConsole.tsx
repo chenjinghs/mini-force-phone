@@ -1,0 +1,340 @@
+import React from 'react';
+import {
+  Check,
+  Clock,
+  MessageSquarePlus,
+  PhoneCall,
+  Radio,
+  Settings,
+  Sparkles,
+  User,
+  X,
+} from 'lucide-react';
+import { AGENT_LIST } from '../data/agents';
+import { MISSION_PRESETS } from '../data/missions';
+import {
+  AgentId,
+  AppSettings,
+  CustomAvatarMap,
+  ServerHealth,
+} from '../types';
+import { AgentAvatar } from './AgentAvatar';
+
+interface ParentConsoleProps {
+  selectedAgent: AgentId;
+  selectedPresetId: string;
+  customMissionText: string;
+  settings: AppSettings;
+  liveAi: boolean;
+  health: ServerHealth;
+  customAvatars: CustomAvatarMap;
+  onSelectAgent: (id: AgentId) => void;
+  onSelectPreset: (id: string) => void;
+  onChangeCustomMission: (text: string) => void;
+  onChangeSettings: (next: AppSettings) => void;
+  onOpenSettings: () => void;
+  onLaunchCall: () => void;
+}
+
+const DELAY_OPTIONS = [
+  { value: 0, label: '立即' },
+  { value: 5, label: '5秒' },
+  { value: 10, label: '10秒' },
+  { value: 15, label: '15秒' },
+  { value: 30, label: '30秒' },
+];
+
+const TURN_OPTIONS = [
+  { value: 3, label: '3轮' },
+  { value: 5, label: '5轮' },
+  { value: 7, label: '7轮' },
+  { value: 0, label: '不限' },
+];
+
+export const ParentConsole: React.FC<ParentConsoleProps> = ({
+  selectedAgent,
+  selectedPresetId,
+  customMissionText,
+  settings,
+  liveAi,
+  health,
+  customAvatars,
+  onSelectAgent,
+  onSelectPreset,
+  onChangeCustomMission,
+  onChangeSettings,
+  onOpenSettings,
+  onLaunchCall,
+}) => {
+  const isCustomActive = customMissionText.trim().length > 0;
+  const serverReady =
+    (settings.provider === 'zhipu' && health.configured.zhipu) ||
+    (settings.provider === 'siliconflow' && health.configured.siliconflow) ||
+    (settings.provider === 'custom' && health.configured.custom);
+
+  const statusBadge = liveAi
+    ? serverReady && !settings.apiKey.trim()
+      ? { text: '云端 AI 语音已就绪', cls: 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40' }
+      : { text: 'AI 语音已连接', cls: 'bg-sky-500/20 text-sky-300 border-sky-400/40' }
+    : { text: '免Key体验模式 · 点此配密钥', cls: 'bg-amber-500/20 text-amber-200 border-amber-400/40' };
+
+  return (
+    <div className="min-h-[100dvh] w-full bg-[#070d1f] m03g-grid text-white flex flex-col safe-pt safe-pb">
+      <div className="w-full max-w-md mx-auto flex-1 flex flex-col px-4 pb-6 gap-5">
+        {/* Top HQ Bar */}
+        <header className="flex items-center justify-between pt-1">
+          <div className="flex items-center gap-2.5">
+            <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-sky-400 to-blue-700 flex items-center justify-center shadow-[0_0_20px_rgba(56,189,248,0.4)] border border-sky-300/40">
+              <Radio className="w-5 h-5 text-white" />
+            </div>
+            <div>
+              <h1 className="text-base font-black tracking-wide leading-tight">
+                M-03G 家长指挥台
+              </h1>
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className={`mt-0.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-bold border ${statusBadge.cls}`}
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-current" />
+                {statusBadge.text}
+              </button>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className="w-10 h-10 rounded-2xl bg-slate-900 border border-slate-700/80 flex items-center justify-center text-slate-200 active:scale-95"
+            aria-label="打开设置"
+          >
+            <Settings className="w-5 h-5" />
+          </button>
+        </header>
+
+        {/* Child Nickname Quick Bar */}
+        <div className="flex items-center gap-3 rounded-2xl bg-slate-900/80 border border-slate-800 px-3.5 py-2.5">
+          <User className="w-4 h-4 text-sky-400 shrink-0" />
+          <span className="text-xs font-bold text-slate-400 shrink-0">孩子昵称</span>
+          <input
+            type="text"
+            value={settings.childName}
+            onChange={(e) => onChangeSettings({ ...settings, childName: e.target.value })}
+            placeholder="例如：小宝 / 浩浩"
+            maxLength={12}
+            className="flex-1 bg-transparent text-sm font-bold text-white focus:outline-none placeholder:text-slate-600"
+          />
+          <span className="text-[11px] text-slate-500 shrink-0">{settings.childAge}</span>
+        </div>
+
+        {/* Step 1: Choose M-03G Core Squad Member */}
+        <section className="space-y-2.5">
+          <div className="flex items-center justify-between">
+            <h2 className="text-xs font-extrabold uppercase tracking-wider text-slate-400">
+              1. 选择来电特工（M-03G 核心小队）
+            </h2>
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="text-[11px] font-bold text-sky-400"
+            >
+              换官图/音色 →
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            {AGENT_LIST.map((agent) => {
+              const selected = selectedAgent === agent.id;
+              return (
+                <button
+                  key={agent.id}
+                  type="button"
+                  onClick={() => onSelectAgent(agent.id)}
+                  className={`relative rounded-3xl p-3.5 text-left transition-all active:scale-[0.97] border ${
+                    selected
+                      ? 'bg-slate-900/95'
+                      : 'bg-slate-900/55 border-slate-800/90 opacity-85'
+                  }`}
+                  style={
+                    selected
+                      ? {
+                          borderColor: agent.colorHex,
+                          boxShadow: `0 0 24px ${agent.glowRgba}`,
+                        }
+                      : undefined
+                  }
+                >
+                  {selected && (
+                    <div
+                      className="absolute top-2.5 right-2.5 w-6 h-6 rounded-full flex items-center justify-center text-white shadow"
+                      style={{ backgroundColor: agent.colorHex }}
+                    >
+                      <Check className="w-3.5 h-3.5 stroke-[3]" />
+                    </div>
+                  )}
+
+                  <div className="flex items-center gap-3">
+                    <AgentAvatar
+                      agentId={agent.id}
+                      customUrl={customAvatars[agent.id]}
+                      size="sm"
+                      speaking={selected}
+                    />
+                    <div className="min-w-0">
+                      <div className="font-black text-base text-white truncate">
+                        {agent.name}
+                      </div>
+                      <div
+                        className="text-[11px] font-bold truncate"
+                        style={{ color: agent.colorHex }}
+                      >
+                        {agent.roleTitle}
+                      </div>
+                    </div>
+                  </div>
+                  <p className="mt-2 text-[11px] text-slate-400 line-clamp-1">
+                    {agent.animalMotif}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Step 2: Mission Presets + Custom One-liner */}
+        <section className="space-y-3">
+          <h2 className="text-xs font-extrabold uppercase tracking-wider text-slate-400">
+            2. 选择任务或输入临时指令
+          </h2>
+
+          {/* Custom One-line Task (Highlighted per user preference!) */}
+          <div
+            className={`rounded-2xl p-3 border transition ${
+              isCustomActive
+                ? 'bg-sky-950/50 border-sky-400 shadow-[0_0_20px_rgba(56,189,248,0.18)]'
+                : 'bg-slate-900/75 border-slate-800'
+            }`}
+          >
+            <div className="flex items-center justify-between mb-1.5">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-sky-300">
+                <MessageSquarePlus className="w-3.5 h-3.5" />
+                自定义一句话临时任务
+              </div>
+              {isCustomActive && (
+                <button
+                  type="button"
+                  onClick={() => onChangeCustomMission('')}
+                  className="text-[11px] text-slate-400 flex items-center gap-0.5"
+                >
+                  <X className="w-3 h-3" /> 清空
+                </button>
+              )}
+            </div>
+            <textarea
+              rows={2}
+              value={customMissionText}
+              onChange={(e) => onChangeCustomMission(e.target.value)}
+              placeholder="例如：今天在幼儿园表现真棒表扬一下他 / 快去喝半杯温水 / 自己把鞋子穿好出门..."
+              className="w-full bg-transparent text-sm text-white placeholder:text-slate-500 resize-none focus:outline-none leading-relaxed"
+            />
+          </div>
+
+          {/* Quick Daily Presets */}
+          <div className="grid grid-cols-3 gap-2">
+            {MISSION_PRESETS.map((preset) => {
+              const active = !isCustomActive && selectedPresetId === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => {
+                    onChangeCustomMission('');
+                    onSelectPreset(preset.id);
+                  }}
+                  className={`rounded-2xl py-2.5 px-2 text-center border transition active:scale-95 ${
+                    active
+                      ? 'bg-sky-500/20 border-sky-400 text-white shadow'
+                      : 'bg-slate-900/60 border-slate-800/90 text-slate-300'
+                  }`}
+                >
+                  <div className="text-lg leading-none mb-1">{preset.emoji}</div>
+                  <div className="text-xs font-bold">{preset.label}</div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Step 3: Delay Timer & Conversation Length */}
+        <section className="rounded-3xl bg-slate-900/75 border border-slate-800 p-4 space-y-3.5">
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-bold text-slate-300 flex items-center gap-1.5">
+                <Clock className="w-3.5 h-3.5 text-sky-400" />
+                延迟来电（方便把手机放床头或递给孩子）
+              </span>
+            </div>
+            <div className="grid grid-cols-5 gap-1.5">
+              {DELAY_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => onChangeSettings({ ...settings, delaySeconds: opt.value })}
+                  className={`h-9 rounded-xl text-xs font-bold transition ${
+                    settings.delaySeconds === opt.value
+                      ? 'bg-sky-500 text-white shadow'
+                      : 'bg-slate-800/90 text-slate-400'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-2 pt-2 border-t border-slate-800/80">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-bold text-slate-300 flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                智能收尾上限（答应任务也会自动告别挂断）
+              </span>
+            </div>
+            <div className="grid grid-cols-4 gap-1.5">
+              {TURN_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => onChangeSettings({ ...settings, maxTurns: opt.value })}
+                  className={`h-9 rounded-xl text-xs font-bold transition ${
+                    settings.maxTurns === opt.value
+                      ? 'bg-amber-500 text-slate-950 shadow'
+                      : 'bg-slate-800/90 text-slate-400'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* Big Launch Button */}
+        <div className="pt-1 mt-auto">
+          <button
+            type="button"
+            onClick={onLaunchCall}
+            className="w-full h-15 rounded-full bg-gradient-to-r from-sky-400 via-blue-500 to-indigo-600 text-white font-black text-lg tracking-wide shadow-[0_10px_34px_rgba(37,99,235,0.55)] flex items-center justify-center gap-2.5 active:scale-[0.98] transition border border-sky-200/40"
+          >
+            <PhoneCall className="w-5 h-5" />
+            {settings.delaySeconds > 0
+              ? `${settings.delaySeconds} 秒后发起 M-03G 来电`
+              : '立即发起 M-03G 来电'}
+          </button>
+          <p className="text-center text-[11px] text-slate-500 mt-2">
+            挂断后自动停留在特工待机屏防穿帮 · 长按右上角盾牌可算术解锁返回
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+};

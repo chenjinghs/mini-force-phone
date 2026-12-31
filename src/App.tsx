@@ -1,0 +1,322 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActiveCallScreen, PreloadedOpening } from './components/ActiveCallScreen';
+import { IncomingCallScreen } from './components/IncomingCallScreen';
+import { ParentConsole } from './components/ParentConsole';
+import { ParentLockModal } from './components/ParentLockModal';
+import { SettingsModal } from './components/SettingsModal';
+import { StandbyScreen } from './components/StandbyScreen';
+import { AGENTS } from './data/agents';
+import { MISSION_PRESETS } from './data/missions';
+import {
+  fetchServerHealth,
+  isLiveAiAvailable,
+  requestAgentReply,
+  synthesizeSpeech,
+} from './services/api';
+import { buildFallbackOpening } from './services/prompt';
+import { soundEngine } from './services/ringtone';
+import {
+  loadCustomAvatars,
+  loadSettings,
+  saveCustomAvatars,
+  saveSettings,
+} from './services/storage';
+import { ttsPlayer } from './services/ttsPlayer';
+import {
+  ActiveMission,
+  AgentId,
+  AppScreen,
+  AppSettings,
+  CustomAvatarMap,
+  ServerHealth,
+} from './types';
+
+interface WakeLockSentinelLike {
+  release: () => Promise<void>;
+}
+
+export default function App() {
+  const [screen, setScreen] = useState<AppScreen>('console');
+  const [selectedAgent, setSelectedAgent] = useState<AgentId>('volt');
+  const [selectedPresetId, setSelectedPresetId] = useState<string>('wakeup');
+  const [customMissionText, setCustomMissionText] = useState<string>('');
+  const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
+  const [customAvatars, setCustomAvatars] = useState<CustomAvatarMap>(() =>
+    loadCustomAvatars()
+  );
+  const [health, setHealth] = useState<ServerHealth>({
+    ok: false,
+    configured: { zhipu: false, siliconflow: false, custom: false },
+  });
+  const [showSettings, setShowSettings] = useState(false);
+  const [showParentLock, setShowParentLock] = useState(false);
+  const [remainingSeconds, setRemainingSeconds] = useState(0);
+
+  const countdownTimerRef = useRef<number | null>(null);
+  const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
+  const preloadOpeningRef = useRef<Promise<PreloadedOpening> | null>(null);
+
+  useEffect(() => {
+    void fetchServerHealth().then(setHealth);
+  }, []);
+
+  const updateSettings = useCallback((next: AppSettings) => {
+    setSettings(next);
+    saveSettings(next);
+  }, []);
+
+  const updateAvatars = useCallback((next: CustomAvatarMap) => {
+    setCustomAvatars(next);
+    saveCustomAvatars(next);
+  }, []);
+
+  const liveAi = useMemo(() => isLiveAiAvailable(settings, health), [settings, health]);
+
+  const activeMission: ActiveMission = useMemo(() => {
+    const trimmed = customMissionText.trim();
+    if (trimmed) {
+      return {
+        id: 'custom',
+        title: trimmed.length > 20 ? `${trimmed.slice(0, 20)}...` : trimmed,
+        instruction: `家长临时特别交代的任务：${trimmed}。请用符合你特工身份的趣味方式传达给孩子，并温和鼓励他配合。`,
+        isCustom: true,
+      };
+    }
+    const preset =
+      MISSION_PRESETS.find((m) => m.id === selectedPresetId) || MISSION_PRESETS[0];
+    return {
+      id: preset.id,
+      title: preset.label,
+      instruction: preset.instruction,
+      isCustom: false,
+    };
+  }, [customMissionText, selectedPresetId]);
+
+  const clearCountdown = useCallback(() => {
+    if (countdownTimerRef.current !== null) {
+      window.clearInterval(countdownTimerRef.current);
+      countdownTimerRef.current = null;
+    }
+  }, []);
+
+  const acquireWakeLock = useCallback(async () => {
+    try {
+      const nav = navigator as unknown as {
+        wakeLock?: { request: (type: 'screen') => Promise<WakeLockSentinelLike> };
+      };
+      if (nav.wakeLock) {
+        wakeLockRef.current = await nav.wakeLock.request('screen');
+      }
+    } catch {
+      // Ignore if unsupported or denied
+    }
+  }, []);
+
+  const releaseWakeLock = useCallback(() => {
+    if (wakeLockRef.current) {
+      wakeLockRef.current.release().catch(() => {});
+      wakeLockRef.current = null;
+    }
+  }, []);
+
+  const triggerRinging = useCallback(() => {
+    clearCountdown();
+    setScreen('ringing');
+    soundEngine.startRingtone(settings.vibrationEnabled);
+  }, [clearCountdown, settings.vibrationEnabled]);
+
+  const startOpeningPreload = useCallback(
+    (agentId: AgentId, mission: ActiveMission) => {
+      const agent = AGENTS[agentId];
+      preloadOpeningRef.current = (async (): Promise<PreloadedOpening> => {
+        let spokenText = '';
+        try {
+          const reply = await requestAgentReply({
+            agent,
+            mission,
+            history: [],
+            turnCount: 0,
+            settings,
+            liveAi,
+            isOpening: true,
+          });
+          spokenText = reply.spokenText;
+        } catch {
+          spokenText = buildFallbackOpening(agent, settings.childName, mission);
+        }
+
+        let audioBlob: Blob | null = null;
+        if (liveAi && spokenText) {
+          try {
+            audioBlob = await synthesizeSpeech(spokenText, agent, settings);
+          } catch {
+            audioBlob = null;
+          }
+        }
+
+        return { spokenText, audioBlob };
+      })();
+    },
+    [liveAi, settings]
+  );
+
+  const handleLaunchCall = useCallback(() => {
+    // Unlock mobile audio & ringtone right inside the parent's tap gesture!
+    soundEngine.unlock();
+    ttsPlayer.unlock();
+    void acquireWakeLock();
+
+    // Pre-generate the opening line & TTS while counting down / ringing for 0ms pickup latency!
+    startOpeningPreload(selectedAgent, activeMission);
+
+    if (settings.delaySeconds <= 0) {
+      triggerRinging();
+      return;
+    }
+
+    setRemainingSeconds(settings.delaySeconds);
+    setScreen('standby');
+
+    clearCountdown();
+    let left = settings.delaySeconds;
+    countdownTimerRef.current = window.setInterval(() => {
+      left -= 1;
+      if (left <= 0) {
+        setRemainingSeconds(0);
+        triggerRinging();
+      } else {
+        setRemainingSeconds(left);
+      }
+    }, 1000);
+  }, [
+    acquireWakeLock,
+    activeMission,
+    clearCountdown,
+    selectedAgent,
+    settings.delaySeconds,
+    startOpeningPreload,
+    triggerRinging,
+  ]);
+
+  const handleAcceptCall = useCallback(() => {
+    soundEngine.stopRingtone();
+    soundEngine.playPickupCue();
+    ttsPlayer.unlock();
+    setScreen('incall');
+  }, []);
+
+  const handleDeclineCall = useCallback(() => {
+    soundEngine.stopRingtone();
+    soundEngine.playHangupCue();
+    setScreen('postcall');
+  }, []);
+
+  const handleCallEnded = useCallback(() => {
+    setScreen('postcall');
+  }, []);
+
+  const handleReturnToConsole = useCallback(() => {
+    clearCountdown();
+    soundEngine.stopRingtone();
+    ttsPlayer.stop();
+    releaseWakeLock();
+    setShowParentLock(false);
+    setScreen('console');
+  }, [clearCountdown, releaseWakeLock]);
+
+  useEffect(() => {
+    return () => {
+      clearCountdown();
+      soundEngine.stopRingtone();
+      ttsPlayer.stop();
+      releaseWakeLock();
+    };
+  }, [clearCountdown, releaseWakeLock]);
+
+  return (
+    <main className="min-h-[100dvh] w-full bg-[#070d1f] text-white">
+      {screen === 'console' && (
+        <ParentConsole
+          selectedAgent={selectedAgent}
+          selectedPresetId={selectedPresetId}
+          customMissionText={customMissionText}
+          settings={settings}
+          liveAi={liveAi}
+          health={health}
+          customAvatars={customAvatars}
+          onSelectAgent={setSelectedAgent}
+          onSelectPreset={setSelectedPresetId}
+          onChangeCustomMission={setCustomMissionText}
+          onChangeSettings={updateSettings}
+          onOpenSettings={() => setShowSettings(true)}
+          onLaunchCall={handleLaunchCall}
+        />
+      )}
+
+      {screen === 'standby' && (
+        <StandbyScreen
+          mode="precall"
+          agentId={selectedAgent}
+          mission={activeMission}
+          childName={settings.childName}
+          customAvatars={customAvatars}
+          remainingSeconds={remainingSeconds}
+          onTriggerRingNow={triggerRinging}
+          onRequestParentUnlock={() => setShowParentLock(true)}
+        />
+      )}
+
+      {screen === 'ringing' && (
+        <IncomingCallScreen
+          agentId={selectedAgent}
+          childName={settings.childName}
+          customAvatars={customAvatars}
+          onAccept={handleAcceptCall}
+          onDecline={handleDeclineCall}
+        />
+      )}
+
+      {screen === 'incall' && (
+        <ActiveCallScreen
+          agentId={selectedAgent}
+          mission={activeMission}
+          settings={settings}
+          liveAi={liveAi}
+          customAvatars={customAvatars}
+          preloadedOpeningPromise={preloadOpeningRef.current}
+          onCallEnded={handleCallEnded}
+          onRequestParentUnlock={() => setShowParentLock(true)}
+        />
+      )}
+
+      {screen === 'postcall' && (
+        <StandbyScreen
+          mode="postcall"
+          agentId={selectedAgent}
+          mission={activeMission}
+          childName={settings.childName}
+          customAvatars={customAvatars}
+          onRequestParentUnlock={() => setShowParentLock(true)}
+        />
+      )}
+
+      {showSettings && (
+        <SettingsModal
+          settings={settings}
+          health={health}
+          customAvatars={customAvatars}
+          onChangeSettings={updateSettings}
+          onChangeAvatars={updateAvatars}
+          onClose={() => setShowSettings(false)}
+        />
+      )}
+
+      {showParentLock && (
+        <ParentLockModal
+          onSuccess={handleReturnToConsole}
+          onCancel={() => setShowParentLock(false)}
+        />
+      )}
+    </main>
+  );
+}
