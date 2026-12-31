@@ -2,6 +2,12 @@ import { ActiveMission, AgentProfile } from '../types';
 
 const END_CALL_MARKER = '[END_CALL]';
 
+export function getMinTurnsBeforeEnd(maxTurns: number): number {
+  if (maxTurns <= 0) return 4; // Unlimited mode: at least 4 exchanges before allowing natural wrap-up
+  if (maxTurns <= 3) return 2;
+  return Math.max(3, maxTurns - 2);
+}
+
 export function buildSystemPrompt(
   agent: AgentProfile,
   childName: string,
@@ -10,9 +16,16 @@ export function buildSystemPrompt(
   turnCount: number,
   maxTurns: number
 ): string {
-  const safeName = childName.trim() || '小特工';
-  const remaining = Math.max(0, maxTurns - turnCount);
-  const shouldWrapUp = remaining <= 1;
+  const safeName = childName.trim() || '康康';
+  const minTurns = getMinTurnsBeforeEnd(maxTurns);
+  const isFinalTurn = maxTurns > 0 && turnCount >= maxTurns;
+  const canWrapUpNow = turnCount >= minTurns;
+
+  const pacingRule = isFinalTurn
+    ? `6. 这是最后一轮通话！请温暖热情地夸奖「${safeName}」，用一句帅气的特工告别词（例如“收到！M-03G 任务启动，等你完成再向总部汇报，通话结束！”）收尾，并在整段话最后加上标记 ${END_CALL_MARKER}。`
+    : !canWrapUpNow
+      ? `6. 【重要】目前才聊到第 ${turnCount} 轮，绝对不要结束通话！绝对不要说“再见/拜拜/通话结束”，绝对不要输出 ${END_CALL_MARKER}！哪怕孩子已经答应去做任务，也要顺着他的话开心夸夸他，再抛一个简单好玩的小问题或小互动继续聊（比如问他准备怎么变身、今天想吃什么/用什么牙刷、或者一起数一二三比赛），让他多和你说几句！`
+      : `6. 已经聊了 ${turnCount} 轮啦。如果孩子看起来还想聊，就继续轻松有趣地聊；如果孩子已经明确答应马上行动并准备去执行任务了，可以帅气夸奖告别，并在末尾加上标记 ${END_CALL_MARKER} 结束通话。`;
 
   return [
     `你现在正在通过“M-03G 秘密特工通讯器”给一个${childAge}的小男孩「${safeName}」打电话！`,
@@ -28,11 +41,9 @@ export function buildSystemPrompt(
     '1. 这是实时语音通话，回复必须像真实打电话一样口语化、简短生动，每次控制在 25～55 个汉字以内，绝不长篇大论。',
     '2. 绝对不要输出任何表情符号、Markdown、星号动作描写（如 *挥手* ）或括号旁白（如（笑）），只输出直接说出口的对白。',
     '3. 对5岁半孩子要永远温暖、正向、充满游戏感和鼓励，绝对不说吓人、责备、说教或危险的话。',
-    '4. 认真回应孩子刚刚说的话（哪怕孩子跑题或撒娇，也先笑着接住他的话，再巧妙拉回本次特工任务）。',
-    `5. 当前通话进度：第 ${turnCount} 轮 / 最多 ${maxTurns} 轮。`,
-    shouldWrapUp
-      ? `6. 这是最后一轮通话！请温暖肯定「${safeName}」，用一句帅气的特工告别词（例如“收到！M-03G 任务启动，等你完成任务再向总部汇报，通话结束！”）自然收尾，并在整段话最后加上标记 ${END_CALL_MARKER}。`
-      : `6. 如果孩子已经明确答应马上开始行动（比如“好”“我去刷牙”“我起床了”“知道啦”），并且至少已经聊过 1 轮，就可以顺势帅气夸奖并告别，在回复末尾加上标记 ${END_CALL_MARKER} 结束通话；否则请用一句简短有趣的问题或鼓励继续和他聊。`,
+    '4. 认真回应孩子刚刚说的话（哪怕孩子跑题聊恐龙、奥特曼或撒娇，也先开心地接住他的话题聊一两句，再自然有趣地引回本次特工任务）。',
+    `5. 当前通话进度：第 ${turnCount} 轮${maxTurns > 0 ? ` / 最多 ${maxTurns} 轮` : '（自由畅聊）'}。`,
+    pacingRule,
   ].join('\n');
 }
 
@@ -111,10 +122,12 @@ export function buildDemoReply(
   turnCount: number,
   maxTurns: number
 ): ParsedAgentReply {
-  const name = childName.trim() || '小特工';
+  const name = childName.trim() || '康康';
+  const minTurns = getMinTurnsBeforeEnd(maxTurns);
+  const explicitBye = /(拜拜|再见|挂了|挂电话)/.test(childUtterance);
   const agreed = /(好|行|去|起来|刷牙|收到|知道|嗯|明白|马上|这就|可以|完成)/.test(childUtterance);
 
-  if (turnCount >= maxTurns || (agreed && turnCount >= 1)) {
+  if ((maxTurns > 0 && turnCount >= maxTurns) || explicitBye || (agreed && turnCount >= minTurns)) {
     return {
       spokenText: `太棒了${name}！${agent.catchphrases[0]} M-03G 任务正式启动，${agent.name}在总部等你凯旋归来，通话结束！`,
       shouldEndCall: true,
@@ -123,13 +136,19 @@ export function buildDemoReply(
 
   if (/(不想|不要|再玩|一会儿|困|累|不)/.test(childUtterance)) {
     return {
-      spokenText: `哈哈我懂你，${name}！不过只要你现在勇敢完成${mission.title}，${agent.name}就送你一颗超级能量星！数到三咱们一起出发，好不好？`,
+      spokenText: `哈哈我懂你，${name}！不过只要你现在勇敢完成${mission.title}，${agent.name}就送你一颗超级能量星！你想先变身成蓝色闪电还是超级机甲呀？`,
       shouldEndCall: false,
     };
   }
 
+  const followUps = [
+    `哇，${name}声音真有精神！那你告诉我，准备完成${mission.title}之前，你想不想先摆一个最帅的特工变身姿势呀？`,
+    `收到收到，${name}太厉害了！我刚才还在总部和队友夸你呢，那我们数三二一，你准备好了吗？`,
+    `哈哈真棒！完成${mission.title}以后，你今天最想玩什么好玩的游戏呀？跟${agent.name}偷偷说一下！`,
+  ];
+
   return {
-    spokenText: `收到你的汇报啦，${name}！你声音真响亮！那我们现在就向${mission.title}出发，准备好了就大声告诉我一声好！`,
+    spokenText: followUps[(turnCount - 1) % followUps.length],
     shouldEndCall: false,
   };
 }

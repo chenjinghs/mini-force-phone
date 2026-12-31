@@ -26,7 +26,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   ttsSpeed: 1.0,
   agentVoices: getDefaultVoicesForProvider('zhipu'),
   delaySeconds: 5,
-  maxTurns: 5,
+  maxTurns: 6,
   vadSilenceMs: 1500,
   vadSensitivity: 'medium',
   showSubtitles: true,

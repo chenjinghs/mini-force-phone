@@ -50,9 +50,9 @@ const DELAY_OPTIONS = [
 ];
 
 const TURN_OPTIONS = [
-  { value: 3, label: '3轮' },
-  { value: 5, label: '5轮' },
-  { value: 7, label: '7轮' },
+  { value: 4, label: '4轮' },
+  { value: 6, label: '6轮' },
+  { value: 8, label: '8轮' },
   { value: 0, label: '不限' },
 ];
 

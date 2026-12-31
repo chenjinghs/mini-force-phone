@@ -16,7 +16,7 @@ import {
   synthesizeSpeech,
   transcribeAudio,
 } from '../services/api';
-import { buildFallbackOpening } from '../services/prompt';
+import { buildFallbackOpening, getMinTurnsBeforeEnd } from '../services/prompt';
 import { soundEngine } from '../services/ringtone';
 import { ttsPlayer } from '../services/ttsPlayer';
 import { wavRecorder } from '../services/wavRecorder';
@@ -100,6 +100,7 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
     ttsPlayer.stop();
     wavRecorder.release();
     soundEngine.stopRingtone();
+    soundEngine.stopThinkingAmbience();
   }, []);
 
   const finishCall = useCallback(() => {
@@ -143,6 +144,9 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
 
       if (!activeRef.current) return;
 
+      // Smoothly stop waiting breath/radio ambience right as the agent begins speaking
+      soundEngine.stopThinkingAmbience();
+
       if (audioBlob) {
         try {
           await ttsPlayer.playBlob(audioBlob);
@@ -176,6 +180,7 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
       silenceCountRef.current = 0;
       setLastChildLine(cleaned);
       setPhase('thinking');
+      soundEngine.startThinkingAmbience();
 
       const nextTurn = turnRef.current + 1;
       turnRef.current = nextTurn;
@@ -206,8 +211,12 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
         await speakLine(reply.spokenText);
         if (!activeRef.current) return;
 
+        const minTurns = getMinTurnsBeforeEnd(settings.maxTurns);
+        const childSaidBye = /(拜拜|再见|挂了|挂电话)/.test(cleaned);
         const hitLimit = settings.maxTurns > 0 && nextTurn >= settings.maxTurns;
-        if (reply.shouldEndCall || hitLimit) {
+        const allowEarlyWrap = reply.shouldEndCall && (nextTurn >= minTurns || childSaidBye);
+
+        if (hitLimit || allowEarlyWrap) {
           setPhase('ending');
           window.setTimeout(() => {
             finishCall();
@@ -220,6 +229,7 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
           }, 320);
         }
       } catch (err) {
+        soundEngine.stopThinkingAmbience();
         if (!activeRef.current) return;
         showToast(err instanceof Error ? err.message : '信号波动，请再说一次');
         await speakLine('总部信号刚刚闪了一下，小特工能再和我说一次吗？');
@@ -237,6 +247,8 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
       setMicLevel(0);
       setSpeechActive(false);
       setPhase('thinking');
+      soundEngine.playReceivedCue();
+      soundEngine.startThinkingAmbience();
 
       if (!liveAi) {
         // In demo mode without cloud STT, prompt kid nicely via simulated friendly response
@@ -249,6 +261,7 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
         if (!activeRef.current) return;
         await handleChildUtterance(text);
       } catch (err) {
+        soundEngine.stopThinkingAmbience();
         if (!activeRef.current) return;
         const msg = err instanceof Error ? err.message : '语音识别失败';
         const isQuotaOrAuth = /(401|402|429|余额|Key|密钥|资源包)/.test(msg);
