@@ -195,6 +195,18 @@ export default function App() {
     }
   }, []);
 
+  // Re-acquire screen wake lock if phone momentarily switches tabs during an active session
+  useEffect(() => {
+    if (screen === 'console') return;
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void acquireWakeLock();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [acquireWakeLock, screen]);
+
   const triggerRinging = useCallback(() => {
     clearCountdown();
     setScreen('ringing');

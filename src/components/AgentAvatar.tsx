@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AGENTS } from '../data/agents';
 import { AgentId } from '../types';
 
@@ -38,6 +38,10 @@ export const AgentAvatar: React.FC<AgentAvatarProps> = ({
   const agent = AGENTS[agentId];
   const [imgFailed, setImgFailed] = useState(false);
   const src = customUrl || DEFAULT_AVATAR_URLS[agentId];
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [src]);
 
   return (
     <div

@@ -99,6 +99,7 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
 
   // Refs to prevent stale closures & race conditions across async steps
   const activeRef = useRef(true);
+  const turnTokenRef = useRef(0);
   const historyRef = useRef<ChatMessage[]>([]);
   const turnRef = useRef(0);
   const wrapStageRef = useRef<CallWrapStage>('normal');
@@ -136,6 +137,11 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
 
   const cleanupCallHardware = useCallback(() => {
     activeRef.current = false;
+    turnTokenRef.current += 1;
+    if (holdTimerRef.current !== null) {
+      window.clearInterval(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
     ttsPlayer.stop();
     wavRecorder.release();
     soundEngine.stopRingtone();
@@ -164,24 +170,26 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
 
   // Speak text using cloud TTS (with automatic fallback to browser SpeechSynthesis)
   const speakLine = useCallback(
-    async (text: string, prebuiltBlob?: Blob | null) => {
-      if (!activeRef.current) return;
-      setPhase('speaking');
-      setLastAgentLine(text);
+    async (text: string, token: number, prebuiltBlob?: Blob | null) => {
+      if (!activeRef.current || turnTokenRef.current !== token) return;
 
       let audioBlob = prebuiltBlob ?? null;
       if (!audioBlob && liveAi) {
         try {
           audioBlob = await synthesizeSpeech(text, agent, settings);
         } catch {
-          showToast('云端配音暂时不可用，已切换本地语音');
+          if (activeRef.current && turnTokenRef.current === token) {
+            showToast('云端配音暂时不可用，已切换本地语音');
+          }
         }
       }
 
-      if (!activeRef.current) return;
+      if (!activeRef.current || turnTokenRef.current !== token) return;
 
-      // Smoothly fade out waiting breath/radio ambience right as agent begins speaking
+      // Sync subtitles, glowing aura, and audio playback at the exact moment audio is ready
       soundEngine.stopThinkingAmbience();
+      setPhase('speaking');
+      setLastAgentLine(text);
 
       if (audioBlob) {
         try {
@@ -192,7 +200,7 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
         }
       }
 
-      if (!activeRef.current) return;
+      if (!activeRef.current || turnTokenRef.current !== token) return;
       await ttsPlayer.speakWithBrowser(text, agent);
     },
     [agent, liveAi, settings, showToast]
@@ -203,10 +211,11 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
   const handleChildUtterance = useCallback(
     async (utterance: string) => {
       if (!activeRef.current) return;
+      const token = ++turnTokenRef.current;
       const cleaned = utterance.trim();
       if (!cleaned) {
-        await speakLine('哎呀刚才信号有点抖，小特工再大声说一遍好不好？');
-        if (activeRef.current) {
+        await speakLine('哎呀刚才信号有点抖，小特工再大声说一遍好不好？', token);
+        if (activeRef.current && turnTokenRef.current === token) {
           void startListeningRef.current();
         }
         return;
@@ -232,14 +241,10 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
       let targetStage: CallWrapStage = wrapStageRef.current;
 
       if (wrapStageRef.current === 'urgent_excuse') {
-        // Child has responded after hearing the agent has an urgent HQ mission -> warm final goodbye!
         targetStage = 'final_goodbye';
       } else if (childExplicitBye) {
-        // Child initiated goodbye -> honor warmly with final goodbye
         targetStage = 'final_goodbye';
       } else if (reachedLimit) {
-        // Reached target turns -> do NOT abruptly hang up! Trigger exciting HQ urgent-mission excuse
-        // and stay on the line so the child can say goodbye naturally!
         targetStage = 'urgent_excuse';
         soundEngine.playUrgentAlertCue();
       } else {
@@ -261,37 +266,38 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
           wrapStage: targetStage,
         });
 
-        if (!activeRef.current) return;
+        if (!activeRef.current || turnTokenRef.current !== token) return;
 
         historyRef.current = [
           ...historyRef.current,
           { role: 'assistant', content: reply.spokenText, timestamp: Date.now() },
         ];
 
-        await speakLine(reply.spokenText);
-        if (!activeRef.current) return;
+        await speakLine(reply.spokenText, token);
+        if (!activeRef.current || turnTokenRef.current !== token) return;
 
         if (targetStage === 'final_goodbye') {
-          // Graceful, unhurried closing transition after saying goodbye
           persistMemoryOnce();
           setPhase('ending');
           window.setTimeout(() => {
-            finishCall();
+            if (activeRef.current && turnTokenRef.current === token) {
+              finishCall();
+            }
           }, 2200);
         } else {
-          // Both 'normal' and 'urgent_excuse' keep the line open to listen to the child!
           window.setTimeout(() => {
-            if (activeRef.current) {
+            if (activeRef.current && turnTokenRef.current === token) {
               void startListeningRef.current();
             }
           }, 320);
         }
       } catch (err) {
+        if (turnTokenRef.current !== token) return;
         soundEngine.stopThinkingAmbience();
         if (!activeRef.current) return;
         showToast(err instanceof Error ? err.message : '信号波动，请再说一次');
-        await speakLine('总部信号刚刚闪了一下，小特工能再和我说一次吗？');
-        if (activeRef.current) {
+        await speakLine('总部信号刚刚闪了一下，小特工能再和我说一次吗？', token);
+        if (activeRef.current && turnTokenRef.current === token) {
           void startListeningRef.current();
         }
       }
@@ -342,8 +348,9 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
           return;
         }
         showToast(`${msg}，也可点击键盘图标文字回复`);
-        await speakLine('刚才周围声音有点大，我没听清，小特工再说一次吧！');
-        if (activeRef.current) {
+        const retryToken = ++turnTokenRef.current;
+        await speakLine('刚才周围声音有点大，我没听清，小特工再说一次吧！', retryToken);
+        if (activeRef.current && turnTokenRef.current === retryToken) {
           void startListeningRef.current();
         }
       }
@@ -380,20 +387,25 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
         },
         onSilenceTimeout: () => {
           if (!activeRef.current) return;
+          const timeoutToken = ++turnTokenRef.current;
           const childName = settings.childName || '康康';
 
-          // If we already gave the urgent-mission excuse and the child quietly walked away to do the task
           if (wrapStageRef.current === 'urgent_excuse') {
             void (async () => {
               wrapStageRef.current = 'final_goodbye';
               setWrapStage('final_goodbye');
               await speakLine(
-                `那${agent.name}就先闪电赶去总部处理急事啦，${childName}拜拜，下次再给你打电话！`
+                `那${agent.name}就先闪电赶去总部处理急事啦，${childName}拜拜，下次再给你打电话！`,
+                timeoutToken
               );
-              if (activeRef.current) {
+              if (activeRef.current && turnTokenRef.current === timeoutToken) {
                 persistMemoryOnce();
                 setPhase('ending');
-                window.setTimeout(finishCall, 2000);
+                window.setTimeout(() => {
+                  if (activeRef.current && turnTokenRef.current === timeoutToken) {
+                    finishCall();
+                  }
+                }, 2000);
               }
             })();
             return;
@@ -401,25 +413,33 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
 
           silenceCountRef.current += 1;
           if (silenceCountRef.current >= 2) {
-            // Even on prolonged silence, wrap up warmly with an urgent HQ excuse rather than cutting cold!
             void (async () => {
               soundEngine.playUrgentAlertCue();
               wrapStageRef.current = 'urgent_excuse';
               setWrapStage('urgent_excuse');
               await speakLine(
-                `看来${childName}已经去忙啦！正好总部也有急事叫我呢，那我先赶去基地，一会儿等你完成任务再聊，拜拜！`
+                `看来${childName}已经去忙啦！正好总部也有急事叫我呢，那我先赶去基地，一会儿等你完成任务再聊，拜拜！`,
+                timeoutToken
               );
-              if (activeRef.current) {
+              if (activeRef.current && turnTokenRef.current === timeoutToken) {
                 persistMemoryOnce();
                 setPhase('ending');
-                window.setTimeout(finishCall, 2200);
+                window.setTimeout(() => {
+                  if (activeRef.current && turnTokenRef.current === timeoutToken) {
+                    finishCall();
+                  }
+                }, 2200);
               }
             })();
           } else {
             void (async () => {
-              await speakLine(`喂？${childName}，你在听吗？快大声告诉${agent.name}吧！`);
-              if (activeRef.current) {
-                window.setTimeout(() => void startListeningRef.current(), 300);
+              await speakLine(`喂？${childName}，你在听吗？快大声告诉${agent.name}吧！`, timeoutToken);
+              if (activeRef.current && turnTokenRef.current === timeoutToken) {
+                window.setTimeout(() => {
+                  if (activeRef.current && turnTokenRef.current === timeoutToken) {
+                    void startListeningRef.current();
+                  }
+                }, 300);
               }
             })();
           }
@@ -459,6 +479,7 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
     let cancelled = false;
 
     const runOpening = async () => {
+      const openingToken = ++turnTokenRef.current;
       try {
         if (liveAi) {
           wavRecorder.ensurePermission().catch(() => {});
@@ -496,22 +517,22 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
           }
         }
 
-        if (cancelled || !activeRef.current) return;
+        if (cancelled || !activeRef.current || turnTokenRef.current !== openingToken) return;
 
         historyRef.current = [
           { role: 'assistant', content: spokenText, timestamp: Date.now() },
         ];
 
-        await speakLine(spokenText, prebuiltBlob);
-        if (cancelled || !activeRef.current) return;
+        await speakLine(spokenText, openingToken, prebuiltBlob);
+        if (cancelled || !activeRef.current || turnTokenRef.current !== openingToken) return;
 
         window.setTimeout(() => {
-          if (!cancelled && activeRef.current) {
+          if (!cancelled && activeRef.current && turnTokenRef.current === openingToken) {
             void startListeningRef.current();
           }
         }, 350);
       } catch {
-        if (!cancelled && activeRef.current) {
+        if (!cancelled && activeRef.current && turnTokenRef.current === openingToken) {
           showToast('开场语音加载失败，请重试');
         }
       }
@@ -546,9 +567,11 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
 
   const handleSkipAgentSpeech = () => {
     if (phase !== 'speaking') return;
+    // Bump token so the superseded speakLine caller does not schedule a duplicate startListening
+    const skipToken = ++turnTokenRef.current;
     ttsPlayer.stop();
     window.setTimeout(() => {
-      if (activeRef.current) {
+      if (activeRef.current && turnTokenRef.current === skipToken) {
         void startListeningRef.current();
       }
     }, 150);
@@ -570,6 +593,7 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
    */
   const handleManualUrgentExcuse = useCallback(() => {
     if (!activeRef.current || wrapStageRef.current !== 'normal') return;
+    const urgentToken = ++turnTokenRef.current;
     wavRecorder.cancel();
     ttsPlayer.stop();
     soundEngine.stopThinkingAmbience();
@@ -599,25 +623,27 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
           memory: agentMemory,
           wrapStage: 'urgent_excuse',
         });
-        if (!activeRef.current) return;
+        if (!activeRef.current || turnTokenRef.current !== urgentToken) return;
         historyRef.current = [
           ...historyRef.current,
           { role: 'assistant', content: reply.spokenText, timestamp: Date.now() },
         ];
-        await speakLine(reply.spokenText);
-        if (!activeRef.current) return;
+        await speakLine(reply.spokenText, urgentToken);
+        if (!activeRef.current || turnTokenRef.current !== urgentToken) return;
         window.setTimeout(() => {
-          if (activeRef.current) {
+          if (activeRef.current && turnTokenRef.current === urgentToken) {
             void startListeningRef.current();
           }
         }, 320);
       } catch {
+        if (turnTokenRef.current !== urgentToken) return;
         soundEngine.stopThinkingAmbience();
         if (!activeRef.current) return;
         await speakLine(
-          `哎呀${settings.childName || '康康'}，总部警报响啦，陈司令官有急事叫我马上赶回去！你也要乖乖去完成${mission.title}哦，跟${agent.name}说声拜拜吧！`
+          `哎呀${settings.childName || '康康'}，总部警报响啦，陈司令官有急事叫我马上赶回去！你也要乖乖去完成${mission.title}哦，跟${agent.name}说声拜拜吧！`,
+          urgentToken
         );
-        if (activeRef.current) {
+        if (activeRef.current && turnTokenRef.current === urgentToken) {
           void startListeningRef.current();
         }
       }

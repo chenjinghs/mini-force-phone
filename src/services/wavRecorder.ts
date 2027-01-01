@@ -106,6 +106,7 @@ export class WavVadRecorder {
   private silentGain: GainNode | null = null;
 
   private isRecording = false;
+  private generation = 0;
   private chunks: Float32Array[] = [];
   private callbacks: VadRecorderCallbacks | null = null;
 
@@ -138,17 +139,21 @@ export class WavVadRecorder {
 
   async start(callbacks: VadRecorderCallbacks, options: VadOptions = {}): Promise<void> {
     this.stopInternal(false);
+    const myGen = ++this.generation;
 
     try {
       await this.ensurePermission();
     } catch (err) {
+      if (this.generation !== myGen) return;
       callbacks.onError(
         err instanceof Error ? err.message : '无法访问麦克风，请检查手机浏览器麦克风权限。'
       );
       return;
     }
 
-    if (!this.stream) return;
+    if (this.generation !== myGen || !this.stream) {
+      return;
+    }
 
     const AudioCtxClass =
       window.AudioContext ||
@@ -159,6 +164,9 @@ export class WavVadRecorder {
     }
     if (this.audioCtx.state === 'suspended') {
       await this.audioCtx.resume();
+    }
+    if (this.generation !== myGen || !this.stream || !this.audioCtx) {
+      return;
     }
 
     this.callbacks = callbacks;
@@ -235,11 +243,13 @@ export class WavVadRecorder {
   }
 
   cancel(): void {
+    this.generation += 1;
     this.stopInternal(false);
   }
 
   /** Releases mic hardware completely when the call ends. */
   release(): void {
+    this.generation += 1;
     this.stopInternal(false);
     if (this.stream) {
       this.stream.getTracks().forEach((t) => t.stop());
