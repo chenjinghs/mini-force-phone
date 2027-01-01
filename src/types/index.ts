@@ -65,6 +65,8 @@ export interface ChatMessage {
 export interface AppSettings {
   childName: string;
   childAge: string;
+  childTraits: string[];
+  childPersonalityNote: string;
   provider: ProviderId;
   apiKey: string;
   customBaseUrl: string;

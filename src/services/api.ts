@@ -95,7 +95,9 @@ export async function requestAgentReply(params: {
     turnCount,
     settings.maxTurns,
     memory,
-    wrapStage
+    wrapStage,
+    settings.childTraits,
+    settings.childPersonalityNote
   );
 
   const messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [

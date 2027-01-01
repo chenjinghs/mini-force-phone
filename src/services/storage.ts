@@ -17,6 +17,8 @@ export function getDefaultVoicesForProvider(provider: ProviderId): Record<AgentI
 export const DEFAULT_SETTINGS: AppSettings = {
   childName: '康康',
   childAge: '5岁半',
+  childTraits: ['praise', 'playful'],
+  childPersonalityNote: '',
   provider: 'zhipu',
   apiKey: '',
   customBaseUrl: '',
@@ -44,6 +46,11 @@ export function loadSettings(): AppSettings {
       ...DEFAULT_SETTINGS,
       ...parsed,
       childName: migratedName,
+      childTraits: Array.isArray(parsed.childTraits)
+        ? parsed.childTraits.filter((t): t is string => typeof t === 'string')
+        : DEFAULT_SETTINGS.childTraits,
+      childPersonalityNote:
+        typeof parsed.childPersonalityNote === 'string' ? parsed.childPersonalityNote : '',
       agentVoices: {
         ...DEFAULT_SETTINGS.agentVoices,
         ...(parsed.agentVoices || {}),

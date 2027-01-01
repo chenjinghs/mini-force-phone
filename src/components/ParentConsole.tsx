@@ -1,8 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import {
   Check,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Download,
+  HeartHandshake,
   Maximize2,
   MessageSquarePlus,
   Minimize2,
@@ -15,6 +18,7 @@ import {
 } from 'lucide-react';
 import { AGENT_LIST } from '../data/agents';
 import { MISSION_PRESETS } from '../data/missions';
+import { CHILD_TRAIT_OPTIONS } from '../data/traits';
 import {
   AgentId,
   AppSettings,
@@ -79,6 +83,19 @@ export const ParentConsole: React.FC<ParentConsoleProps> = ({
   onToggleFullscreen,
 }) => {
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [showPersonality, setShowPersonality] = useState(false);
+
+  const toggleTrait = (traitId: string) => {
+    const exists = settings.childTraits.includes(traitId);
+    const nextTraits = exists
+      ? settings.childTraits.filter((id) => id !== traitId)
+      : [...settings.childTraits, traitId];
+    onChangeSettings({ ...settings, childTraits: nextTraits });
+  };
+
+  const selectedTraitLabels = CHILD_TRAIT_OPTIONS.filter((t) =>
+    settings.childTraits.includes(t.id)
+  );
 
   useEffect(() => {
     const handler = (e: Event) => {
@@ -168,19 +185,101 @@ export const ParentConsole: React.FC<ParentConsoleProps> = ({
           </div>
         </header>
 
-        {/* Child Nickname Quick Bar */}
-        <div className="flex items-center gap-3 rounded-2xl bg-slate-900/80 border border-slate-800 px-3.5 py-2.5">
-          <User className="w-4 h-4 text-sky-400 shrink-0" />
-          <span className="text-xs font-bold text-slate-400 shrink-0">孩子昵称</span>
-          <input
-            type="text"
-            value={settings.childName}
-            onChange={(e) => onChangeSettings({ ...settings, childName: e.target.value })}
-            placeholder="例如：小宝 / 浩浩"
-            maxLength={12}
-            className="flex-1 bg-transparent text-sm font-bold text-white focus:outline-none placeholder:text-slate-600"
-          />
-          <span className="text-[11px] text-slate-500 shrink-0">{settings.childAge}</span>
+        {/* Child Nickname & Expandable Personality Profile */}
+        <div className="rounded-2xl bg-slate-900/80 border border-slate-800 overflow-hidden">
+          <div className="flex items-center gap-3 px-3.5 py-2.5">
+            <User className="w-4 h-4 text-sky-400 shrink-0" />
+            <span className="text-xs font-bold text-slate-400 shrink-0">孩子昵称</span>
+            <input
+              type="text"
+              value={settings.childName}
+              onChange={(e) => onChangeSettings({ ...settings, childName: e.target.value })}
+              placeholder="例如：康康"
+              maxLength={12}
+              className="flex-1 bg-transparent text-sm font-bold text-white focus:outline-none placeholder:text-slate-600"
+            />
+            <span className="text-[11px] text-slate-500 shrink-0">{settings.childAge}</span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowPersonality((v) => !v)}
+            className="w-full flex items-center justify-between gap-2 px-3.5 py-2 border-t border-slate-800/90 bg-slate-950/40 text-left active:bg-slate-800/40 transition"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <HeartHandshake className="w-3.5 h-3.5 text-pink-400 shrink-0" />
+              <span className="text-xs font-bold text-slate-300 shrink-0">性格档案</span>
+              <div className="flex items-center gap-1 overflow-hidden">
+                {selectedTraitLabels.length > 0 ? (
+                  selectedTraitLabels.slice(0, 3).map((t) => (
+                    <span
+                      key={t.id}
+                      className="px-2 py-0.5 rounded-full bg-pink-500/15 border border-pink-400/30 text-[10px] font-bold text-pink-200 whitespace-nowrap"
+                    >
+                      {t.emoji} {t.label}
+                    </span>
+                  ))
+                ) : (
+                  <span className="text-[11px] text-slate-500 truncate">
+                    点此描述性格，让特工更懂{settings.childName || '孩子'}
+                  </span>
+                )}
+                {selectedTraitLabels.length > 3 && (
+                  <span className="text-[10px] text-pink-300 font-bold">
+                    +{selectedTraitLabels.length - 3}
+                  </span>
+                )}
+              </div>
+            </div>
+            {showPersonality ? (
+              <ChevronUp className="w-4 h-4 text-slate-400 shrink-0" />
+            ) : (
+              <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
+            )}
+          </button>
+
+          {showPersonality && (
+            <div className="px-3.5 pb-3.5 pt-2.5 border-t border-slate-800/80 bg-slate-950/60 space-y-3">
+              <div className="text-[11px] text-slate-400">
+                勾选符合{settings.childName || '孩子'}的性格特点（可多选），4 位特工会自动按这套方式和他聊天：
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {CHILD_TRAIT_OPTIONS.map((trait) => {
+                  const active = settings.childTraits.includes(trait.id);
+                  return (
+                    <button
+                      key={trait.id}
+                      type="button"
+                      onClick={() => toggleTrait(trait.id)}
+                      className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border transition active:scale-95 ${
+                        active
+                          ? 'bg-pink-500/25 border-pink-400 text-pink-100 shadow-[0_0_12px_rgba(236,72,153,0.2)]'
+                          : 'bg-slate-900 border-slate-800 text-slate-400'
+                      }`}
+                    >
+                      {trait.emoji} {trait.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold text-slate-400">
+                  家长补充描述（喜好、雷区、最管用的沟通方式）
+                </label>
+                <textarea
+                  rows={2}
+                  value={settings.childPersonalityNote}
+                  onChange={(e) =>
+                    onChangeSettings({ ...settings, childPersonalityNote: e.target.value })
+                  }
+                  placeholder={`例如：超级喜欢恐龙和工程车，平时有点倔但请他当小帮手特别管用，不要用命令语气催他...`}
+                  className="w-full rounded-xl bg-slate-900 border border-slate-700/80 px-3 py-2 text-xs text-white placeholder:text-slate-500 resize-none focus:outline-none focus:border-pink-400 leading-relaxed"
+                />
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Step 1: Choose M-03G Core Squad Member */}

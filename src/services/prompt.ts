@@ -1,3 +1,4 @@
+import { CHILD_TRAIT_OPTIONS } from '../data/traits';
 import { ActiveMission, AgentMemory, AgentProfile, CallWrapStage } from '../types';
 import { formatMemoryTime } from './memory';
 
@@ -30,6 +31,29 @@ function buildMemoryBlock(memory: AgentMemory | undefined, childName: string): s
   return lines.join('\n');
 }
 
+function buildPersonalityBlock(
+  childName: string,
+  childTraits: string[] = [],
+  childPersonalityNote = ''
+): string {
+  const matched = CHILD_TRAIT_OPTIONS.filter((opt) => childTraits.includes(opt.id));
+  const note = childPersonalityNote.trim();
+  if (matched.length === 0 && !note) {
+    return '';
+  }
+
+  const lines: string[] = [
+    `【关于「${childName}」的性格画像与沟通指南（非常重要，请顺着他的性格交流！）】：`,
+  ];
+  for (const item of matched) {
+    lines.push(`- ${item.label}：${item.guidance}`);
+  }
+  if (note) {
+    lines.push(`- 家长特别补充：${note}`);
+  }
+  return lines.join('\n');
+}
+
 export function buildSystemPrompt(
   agent: AgentProfile,
   childName: string,
@@ -38,9 +62,12 @@ export function buildSystemPrompt(
   turnCount: number,
   maxTurns: number,
   memory?: AgentMemory,
-  wrapStage: CallWrapStage = 'normal'
+  wrapStage: CallWrapStage = 'normal',
+  childTraits: string[] = [],
+  childPersonalityNote = ''
 ): string {
   const safeName = childName.trim() || '康康';
+  const personalityBlock = buildPersonalityBlock(safeName, childTraits, childPersonalityNote);
 
   let pacingRule = '';
   if (wrapStage === 'urgent_excuse') {
@@ -61,6 +88,7 @@ export function buildSystemPrompt(
     `你的性格：${agent.personality}`,
     `你的说话风格：${agent.speakingStyle}`,
     `常用口头禅（可自然穿插，不必每句都用）：${agent.catchphrases.join('、')}`,
+    ...(personalityBlock ? ['', personalityBlock] : []),
     '',
     buildMemoryBlock(memory, safeName),
     '',
