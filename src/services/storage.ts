@@ -28,7 +28,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   ttsSpeed: 1.0,
   agentVoices: getDefaultVoicesForProvider('zhipu'),
   delaySeconds: 5,
-  maxTurns: 6,
+  maxTurns: 4,
   vadSilenceMs: 1500,
   vadSensitivity: 'medium',
   showSubtitles: true,
@@ -42,10 +42,16 @@ export function loadSettings(): AppSettings {
     const parsed = JSON.parse(raw) as Partial<AppSettings>;
     const migratedName =
       !parsed.childName || parsed.childName === '小特工' ? '康康' : parsed.childName;
+    const validTurns = new Set([0, 4, 6, 8]);
+    const migratedMaxTurns =
+      typeof parsed.maxTurns === 'number' && validTurns.has(parsed.maxTurns)
+        ? parsed.maxTurns
+        : DEFAULT_SETTINGS.maxTurns;
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
       childName: migratedName,
+      maxTurns: migratedMaxTurns,
       childTraits: Array.isArray(parsed.childTraits)
         ? parsed.childTraits.filter((t): t is string => typeof t === 'string')
         : DEFAULT_SETTINGS.childTraits,

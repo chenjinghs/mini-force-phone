@@ -23,8 +23,8 @@ export const AGENTS: Record<AgentId, AgentProfile> = {
     },
     webSpeech: { pitch: 1.2, rate: 1.08 },
     voiceStyle: {
-      playbackRate: 1.135, // ~ +2.2 semitones: bright energetic young hero leader
-      ttsSpeedFactor: 0.94,
+      playbackRate: 1.13, // ~ +2.1 semitones: bright energetic young hero leader
+      ttsSpeedFactor: 1.1,
       bassDb: -1.5,
       presenceDb: 2.5,
     },
@@ -51,8 +51,8 @@ export const AGENTS: Record<AgentId, AgentProfile> = {
     },
     webSpeech: { pitch: 0.88, rate: 0.96 },
     voiceStyle: {
-      playbackRate: 0.93, // ~ -1.2 semitones: sleek, cool, calm tactician
-      ttsSpeedFactor: 1.06,
+      playbackRate: 0.94, // ~ -1.1 semitones: sleek, cool, snappy tactician
+      ttsSpeedFactor: 1.36, // Compensates luodo's naturally deliberate cadence
       bassDb: 1.0,
       presenceDb: 1.5,
     },
@@ -79,8 +79,8 @@ export const AGENTS: Record<AgentId, AgentProfile> = {
     },
     webSpeech: { pitch: 1.26, rate: 1.0 },
     voiceStyle: {
-      playbackRate: 1.07, // ~ +1.2 semitones: warm, sweet big-sister tone
-      ttsSpeedFactor: 0.95,
+      playbackRate: 1.06, // ~ +1.0 semitones: warm, lively big-sister tone
+      ttsSpeedFactor: 1.1,
       bassDb: 0,
       presenceDb: 1.5,
     },
@@ -107,8 +107,8 @@ export const AGENTS: Record<AgentId, AgentProfile> = {
     },
     webSpeech: { pitch: 0.72, rate: 0.95 },
     voiceStyle: {
-      playbackRate: 0.83, // ~ -3.2 semitones: deep, hearty, goofy powerhouse
-      ttsSpeedFactor: 1.16,
+      playbackRate: 0.85, // ~ -2.8 semitones: deep, hearty, lively powerhouse
+      ttsSpeedFactor: 1.42, // Compensates deep pitch slowdown so tempo stays upbeat
       bassDb: 4.5,
       presenceDb: -1.0,
     },

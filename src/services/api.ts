@@ -116,6 +116,18 @@ export async function requestAgentReply(params: {
     for (const msg of history) {
       messages.push({ role: msg.role, content: msg.content });
     }
+    // Trailing director cue right after latest turn so fast models (e.g. glm-4-flash) obey 100%
+    if (wrapStage === 'urgent_excuse') {
+      messages.push({
+        role: 'system',
+        content: `【紧急剧情指令：就在这一刻！你的特工通讯器突然响起总部警报，陈司令官有急事必须马上叫你赶回基地处理怪兽！请先简短笑着回应「${settings.childName || '康康'}」刚才的话，然后立刻自然地说“哎呀总部警报响啦，陈司令官有急事叫我马上过去！”，叮嘱他乖乖去完成「${mission.title}」，并温柔请他跟你说声拜拜！不要自己挂断，要等他回应。只输出口语对白，35到60字。】`,
+      });
+    } else if (wrapStage === 'final_goodbye') {
+      messages.push({
+        role: 'system',
+        content: `【温柔道别指令：孩子刚刚回应你啦！请用 1～2 句超级温暖开心的话正式说拜拜（例如“拜拜${settings.childName || '康康'}！${agent.name}这就出发去总部啦，等你完成任务下次再聊！”），不再提问，只输出口语对白，20到40字。】`,
+      });
+    }
   }
 
   const res = await fetch('/api/chat', {
@@ -177,7 +189,7 @@ export async function synthesizeSpeech(
   const voice = settings.agentVoices[agent.id] || agent.defaultVoices.zhipu;
   // Compensate upstream TTS speed for each agent's Web Audio pitch-shift rate so speaking tempo stays natural
   const rawSpeed = settings.ttsSpeed * agent.voiceStyle.ttsSpeedFactor;
-  const compensatedSpeed = Number(Math.max(0.55, Math.min(1.6, rawSpeed)).toFixed(2));
+  const compensatedSpeed = Number(Math.max(0.6, Math.min(1.85, rawSpeed)).toFixed(2));
 
   const res = await fetch('/api/tts', {
     method: 'POST',

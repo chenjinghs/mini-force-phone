@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  BellRing,
   Keyboard,
   Mic,
   PhoneOff,
@@ -563,6 +564,66 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
     void handleChildUtterance(text);
   };
 
+  /**
+   * Parent discreet one-tap button: immediately triggers the HQ urgent-mission excuse
+   * at any moment (great when the child is ready to go or in unlimited turn mode).
+   */
+  const handleManualUrgentExcuse = useCallback(() => {
+    if (!activeRef.current || wrapStageRef.current !== 'normal') return;
+    wavRecorder.cancel();
+    ttsPlayer.stop();
+    soundEngine.stopThinkingAmbience();
+    soundEngine.playUrgentAlertCue();
+
+    wrapStageRef.current = 'urgent_excuse';
+    setWrapStage('urgent_excuse');
+    setPhase('thinking');
+    soundEngine.startThinkingAmbience();
+
+    void (async () => {
+      try {
+        const reply = await requestAgentReply({
+          agent,
+          mission,
+          history: [
+            ...historyRef.current,
+            {
+              role: 'user',
+              content: `（${settings.childName || '康康'}正在听你说话）`,
+              timestamp: Date.now(),
+            },
+          ],
+          turnCount: Math.max(1, turnRef.current),
+          settings,
+          liveAi,
+          memory: agentMemory,
+          wrapStage: 'urgent_excuse',
+        });
+        if (!activeRef.current) return;
+        historyRef.current = [
+          ...historyRef.current,
+          { role: 'assistant', content: reply.spokenText, timestamp: Date.now() },
+        ];
+        await speakLine(reply.spokenText);
+        if (!activeRef.current) return;
+        window.setTimeout(() => {
+          if (activeRef.current) {
+            void startListeningRef.current();
+          }
+        }, 320);
+      } catch {
+        soundEngine.stopThinkingAmbience();
+        if (!activeRef.current) return;
+        await speakLine(
+          `哎呀${settings.childName || '康康'}，总部警报响啦，陈司令官有急事叫我马上赶回去！你也要乖乖去完成${mission.title}哦，跟${agent.name}说声拜拜吧！`
+        );
+        if (activeRef.current) {
+          void startListeningRef.current();
+        }
+      }
+    })();
+  }, [agent, agentMemory, liveAi, mission, settings, speakLine]);
+
   // Discreet parent long-press exit
   const startHold = () => {
     holdStartRef.current = Date.now();
@@ -657,6 +718,18 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
             </div>
           )}
 
+          {wrapStage === 'normal' && (
+            <button
+              type="button"
+              onClick={handleManualUrgentExcuse}
+              className="w-9 h-9 rounded-full bg-amber-500/20 border border-amber-400/50 flex items-center justify-center text-amber-300 active:scale-95"
+              title="家长暗键：立刻触发总部急事呼叫，自然引导孩子说拜拜"
+              aria-label="触发总部急事呼叫"
+            >
+              <BellRing className="w-4 h-4" />
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setShowTextInput((v) => !v)}
@@ -698,10 +771,10 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
 
       {/* HQ Urgent Mission Dispatch Banner (shows when agent receives urgent HQ excuse) */}
       {wrapStage !== 'normal' && (
-        <div className="z-20 mx-auto mt-2 px-4 py-1.5 rounded-full bg-amber-500/25 border border-amber-400/70 text-amber-200 text-xs font-extrabold flex items-center gap-1.5 animate-pulse backdrop-blur-md">
-          <AlertTriangle className="w-3.5 h-3.5 text-amber-300" />
+        <div className="z-20 mx-auto mt-2 px-4 py-2 rounded-full bg-gradient-to-r from-amber-500/35 to-rose-500/35 border border-amber-300/80 text-amber-100 text-xs font-extrabold flex items-center gap-1.5 animate-pulse backdrop-blur-md shadow-[0_0_20px_rgba(245,158,11,0.35)]">
+          <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0" />
           {wrapStage === 'urgent_excuse'
-            ? '特工总部发来紧急任务呼叫！'
+            ? '特工总部发来紧急任务呼叫！请说拜拜'
             : `${agent.name}正在出发前往总部...`}
         </div>
       )}
