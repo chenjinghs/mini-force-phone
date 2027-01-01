@@ -21,7 +21,13 @@ export const AGENTS: Record<AgentId, AgentProfile> = {
       siliconflow: 'FunAudioLLM/CosyVoice2-0.5B:alex',
       custom: 'alloy',
     },
-    webSpeech: { pitch: 1.12, rate: 1.06 },
+    webSpeech: { pitch: 1.2, rate: 1.08 },
+    voiceStyle: {
+      playbackRate: 1.135, // ~ +2.2 semitones: bright energetic young hero leader
+      ttsSpeedFactor: 0.94,
+      bassDb: -1.5,
+      presenceDb: 2.5,
+    },
   },
   sammy: {
     id: 'sammy',
@@ -43,7 +49,13 @@ export const AGENTS: Record<AgentId, AgentProfile> = {
       siliconflow: 'FunAudioLLM/CosyVoice2-0.5B:benjamin',
       custom: 'onyx',
     },
-    webSpeech: { pitch: 0.9, rate: 0.98 },
+    webSpeech: { pitch: 0.88, rate: 0.96 },
+    voiceStyle: {
+      playbackRate: 0.93, // ~ -1.2 semitones: sleek, cool, calm tactician
+      ttsSpeedFactor: 1.06,
+      bassDb: 1.0,
+      presenceDb: 1.5,
+    },
   },
   lucy: {
     id: 'lucy',
@@ -65,7 +77,13 @@ export const AGENTS: Record<AgentId, AgentProfile> = {
       siliconflow: 'FunAudioLLM/CosyVoice2-0.5B:anna',
       custom: 'nova',
     },
-    webSpeech: { pitch: 1.24, rate: 1.0 },
+    webSpeech: { pitch: 1.26, rate: 1.0 },
+    voiceStyle: {
+      playbackRate: 1.07, // ~ +1.2 semitones: warm, sweet big-sister tone
+      ttsSpeedFactor: 0.95,
+      bassDb: 0,
+      presenceDb: 1.5,
+    },
   },
   max: {
     id: 'max',
@@ -87,7 +105,13 @@ export const AGENTS: Record<AgentId, AgentProfile> = {
       siliconflow: 'FunAudioLLM/CosyVoice2-0.5B:charles',
       custom: 'echo',
     },
-    webSpeech: { pitch: 0.84, rate: 1.02 },
+    webSpeech: { pitch: 0.72, rate: 0.95 },
+    voiceStyle: {
+      playbackRate: 0.83, // ~ -3.2 semitones: deep, hearty, goofy powerhouse
+      ttsSpeedFactor: 1.16,
+      bassDb: 4.5,
+      presenceDb: -1.0,
+    },
   },
 };
 

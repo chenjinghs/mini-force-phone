@@ -1,11 +1,33 @@
-import { ActiveMission, AgentProfile } from '../types';
+import { ActiveMission, AgentMemory, AgentProfile, CallWrapStage } from '../types';
+import { formatMemoryTime } from './memory';
 
 const END_CALL_MARKER = '[END_CALL]';
 
 export function getMinTurnsBeforeEnd(maxTurns: number): number {
-  if (maxTurns <= 0) return 4; // Unlimited mode: at least 4 exchanges before allowing natural wrap-up
+  if (maxTurns <= 0) return 4;
   if (maxTurns <= 3) return 2;
   return Math.max(3, maxTurns - 2);
+}
+
+function buildMemoryBlock(memory: AgentMemory | undefined, childName: string): string {
+  if (!memory || (memory.facts.length === 0 && !memory.lastCallSummary)) {
+    return '【你们的历史记忆】：这是你们近期第一次通话，还没有历史记录，可以多好奇地了解他的喜好哦。';
+  }
+
+  const lines: string[] = [
+    `【你和「${childName}」的专属历史记忆（这是你们之前真实聊过的内容，共通话过 ${memory.callCount} 次）】：`,
+  ];
+  if (memory.lastCallSummary) {
+    const when = formatMemoryTime(memory.lastCallAt);
+    lines.push(`- 上次通话${when ? `（${when}）` : ''}：${memory.lastCallSummary}`);
+  }
+  if (memory.facts.length > 0) {
+    lines.push(`- 你记得的关键小事：${memory.facts.join('；')}`);
+  }
+  lines.push(
+    '（提示：可以在打招呼或对话里非常自然地顺嘴提一两件你记得的事，让孩子惊喜地发现你真的记得他！但绝对不要生硬地一次全部背诵出来。）'
+  );
+  return lines.join('\n');
 }
 
 export function buildSystemPrompt(
@@ -14,18 +36,24 @@ export function buildSystemPrompt(
   childAge: string,
   mission: ActiveMission,
   turnCount: number,
-  maxTurns: number
+  maxTurns: number,
+  memory?: AgentMemory,
+  wrapStage: CallWrapStage = 'normal'
 ): string {
   const safeName = childName.trim() || '康康';
-  const minTurns = getMinTurnsBeforeEnd(maxTurns);
-  const isFinalTurn = maxTurns > 0 && turnCount >= maxTurns;
-  const canWrapUpNow = turnCount >= minTurns;
 
-  const pacingRule = isFinalTurn
-    ? `6. 这是最后一轮通话！请温暖热情地夸奖「${safeName}」，用一句帅气的特工告别词（例如“收到！M-03G 任务启动，等你完成再向总部汇报，通话结束！”）收尾，并在整段话最后加上标记 ${END_CALL_MARKER}。`
-    : !canWrapUpNow
-      ? `6. 【重要】目前才聊到第 ${turnCount} 轮，绝对不要结束通话！绝对不要说“再见/拜拜/通话结束”，绝对不要输出 ${END_CALL_MARKER}！哪怕孩子已经答应去做任务，也要顺着他的话开心夸夸他，再抛一个简单好玩的小问题或小互动继续聊（比如问他准备怎么变身、今天想吃什么/用什么牙刷、或者一起数一二三比赛），让他多和你说几句！`
-      : `6. 已经聊了 ${turnCount} 轮啦。如果孩子看起来还想聊，就继续轻松有趣地聊；如果孩子已经明确答应马上行动并准备去执行任务了，可以帅气夸奖告别，并在末尾加上标记 ${END_CALL_MARKER} 结束通话。`;
+  let pacingRule = '';
+  if (wrapStage === 'urgent_excuse') {
+    pacingRule = [
+      `6. 【重要剧情：总部紧急有事！】就在刚刚，你的特工通讯器收到了特工总部的紧急警报（比如陈司令官急着叫你去基地开会，或者雷达发现捣蛋小怪兽需要你马上出动支援）！`,
+      `   请先笑着回应「${safeName}」刚刚说的话，然后非常自然、带点着急但很温柔地告诉他：“哎呀总部警报响啦，陈司令官有急事叫我马上过去处理！”`,
+      `   顺便温柔叮嘱他一会儿也要当个勇敢的小特工去完成「${mission.title}」，并邀请他跟你说声“拜拜”（绝对不要直接挂断，要等他回应再说再见）！`,
+    ].join('\n');
+  } else if (wrapStage === 'final_goodbye') {
+    pacingRule = `6. 【温柔正式告别】：刚才你已经告诉「${safeName}」总部有急事要赶过去啦，他也跟你道别或回应了。请用 1～2 句超级温暖开心的话正式说拜拜（例如“拜拜${safeName}！${agent.name}出发去总部啦，等你完成任务下次再给你打电话哦！”），不要再提新问题，干脆温柔地结束对话。`;
+  } else {
+    pacingRule = `6. 【保持多轮开心互动】：当前是第 ${turnCount} 轮${maxTurns > 0 ? `（预计聊 ${maxTurns} 轮左右）` : '（自由畅聊）'}。绝对不要主动挂断、绝对不要说“拜拜/再见/通话结束”！哪怕孩子已经答应去做任务，也要开心地夸夸他，再顺着他的话抛一个简单有趣的小问题或小互动继续聊（比如问他喜欢什么玩具、准备怎么变身、或者一起玩个小约定），让他尽兴多聊几句！`;
+  }
 
   return [
     `你现在正在通过“M-03G 秘密特工通讯器”给一个${childAge}的小男孩「${safeName}」打电话！`,
@@ -34,15 +62,16 @@ export function buildSystemPrompt(
     `你的说话风格：${agent.speakingStyle}`,
     `常用口头禅（可自然穿插，不必每句都用）：${agent.catchphrases.join('、')}`,
     '',
+    buildMemoryBlock(memory, safeName),
+    '',
     `【本次来电核心任务】：${mission.title}`,
     `【任务具体要求】：${mission.instruction}`,
     '',
     '【严格通话规则】：',
-    '1. 这是实时语音通话，回复必须像真实打电话一样口语化、简短生动，每次控制在 25～55 个汉字以内，绝不长篇大论。',
+    '1. 这是实时语音通话，回复必须像真实打电话一样口语化、简短生动，每次控制在 25～65 个汉字以内，绝不长篇大论。',
     '2. 绝对不要输出任何表情符号、Markdown、星号动作描写（如 *挥手* ）或括号旁白（如（笑）），只输出直接说出口的对白。',
     '3. 对5岁半孩子要永远温暖、正向、充满游戏感和鼓励，绝对不说吓人、责备、说教或危险的话。',
     '4. 认真回应孩子刚刚说的话（哪怕孩子跑题聊恐龙、奥特曼或撒娇，也先开心地接住他的话题聊一两句，再自然有趣地引回本次特工任务）。',
-    `5. 当前通话进度：第 ${turnCount} 轮${maxTurns > 0 ? ` / 最多 ${maxTurns} 轮` : '（自由畅聊）'}。`,
     pacingRule,
   ].join('\n');
 }
@@ -56,7 +85,6 @@ export function parseAgentReply(raw: string): ParsedAgentReply {
   const shouldEndCall = raw.includes(END_CALL_MARKER);
   const cleaned = raw
     .replaceAll(END_CALL_MARKER, '')
-    // Strip stage directions like (笑) / （挥手） / *action*
     .replace(/[（(][^）)]{0,16}[）)]/g, '')
     .replace(/\*[^*]{0,24}\*/g, '')
     .replace(/[#`>_~]/g, '')
@@ -70,31 +98,31 @@ export function parseAgentReply(raw: string): ParsedAgentReply {
   };
 }
 
-/**
- * Generates an instant, natural opening greeting when the phone call connects
- * (used both for zero-latency demo mode and as fallback if LLM fails).
- */
 export function buildFallbackOpening(
   agent: AgentProfile,
   childName: string,
-  mission: ActiveMission
+  mission: ActiveMission,
+  memory?: AgentMemory
 ): string {
-  const name = childName.trim() || '小特工';
+  const name = childName.trim() || '康康';
+  const memoryHint =
+    memory && memory.facts.length > 0 ? `对了，我还记得你之前说的事呢！` : '';
+
   if (mission.id === 'wakeup') {
     const map: Record<string, string> = {
-      volt: `喂，${name}！我是蓝电队长弗特，闪电出击！太阳公公都值班啦，快离开被窝，准备迎接今天的特工任务吧！`,
-      sammy: `喂，${name}，我是赛米。总部紧急集合，目标已锁定！真正的高手从不赖床，你准备好起床了吗？`,
-      lucy: `喂，${name}，早上好呀！我是露西姐姐。今天天气真棒，我们一起伸个大懒腰起床好不好呀？`,
-      max: `哈哈哈，喂，${name}！我是麦克斯大力士！我的肚子都饿得咕咕叫啦，快起来和我比赛穿衣服吧！`,
+      volt: `喂，${name}！我是蓝电队长弗特，闪电出击！${memoryHint}太阳公公都值班啦，快离开被窝准备今天的特工任务吧！`,
+      sammy: `喂，${name}，我是赛米。${memoryHint}总部紧急集合，真正的高手从不赖床，你准备好起床了吗？`,
+      lucy: `喂，${name}，早上好呀！我是露西姐姐。${memoryHint}今天天气真棒，我们一起伸个大懒腰起床好不好呀？`,
+      max: `哈哈哈，喂，${name}！我是麦克斯大力士！${memoryHint}我肚子都饿得咕咕叫啦，快起来和我比赛穿衣服吧！`,
     };
     return map[agent.id] || `喂，${name}！我是${agent.name}，快起床执行任务啦！`;
   }
   if (mission.id === 'brush') {
     const map: Record<string, string> = {
-      volt: `喂，${name}！我是弗特！总部雷达发现牙齿里有细菌小怪兽，快拿起你的牙刷武器，闪电出击把它们刷跑！`,
-      sammy: `喂，${name}，我是赛米。紧急任务！牙齿里的细菌怪兽正在捣乱，你现在能立刻拿牙刷消灭它们吗？`,
-      lucy: `喂，${name}，我是露西姐姐呀！我们一起用泡泡魔法刷刷牙，让小牙齿变得白白的亮晶晶的，好不好？`,
-      max: `哈哈哈，${name}！我是麦克斯！刚才我刷完牙，超级重击打跑了十个蛀牙怪兽，你也快去刷牙比比看！`,
+      volt: `喂，${name}！我是弗特！${memoryHint}总部雷达发现牙齿里有细菌小怪兽，快拿起牙刷武器，闪电出击把它们刷跑！`,
+      sammy: `喂，${name}，我是赛米。${memoryHint}紧急任务！牙齿里的细菌怪兽正在捣乱，你现在能立刻拿牙刷消灭它们吗？`,
+      lucy: `喂，${name}，我是露西姐姐呀！${memoryHint}我们一起用泡泡魔法刷刷牙，让小牙齿变得白白的亮晶晶的，好不好？`,
+      max: `哈哈哈，${name}！我是麦克斯！${memoryHint}刚才我刷完牙超级重击打跑了十个蛀牙怪兽，你也快去刷牙比比看！`,
     };
     return map[agent.id] || `喂，${name}！我是${agent.name}，快拿起牙刷打败细菌怪兽吧！`;
   }
@@ -107,30 +135,30 @@ export function buildFallbackOpening(
     };
     return map[agent.id] || `喂，${name}，我是${agent.name}，我们一起深呼吸冷静下来好不好？`;
   }
-  return `喂，${name}！我是迷你特工队的${agent.name}！总部刚刚发来一条新任务，${mission.title}，你收到指令了吗？`;
+  return `喂，${name}！我是迷你特工队的${agent.name}！${memoryHint}总部刚刚发来一条新任务，${mission.title}，你收到指令了吗？`;
 }
 
-/**
- * Generates playful offline/demo replies so parents can test the entire UX
- * immediately without needing an API key.
- */
 export function buildDemoReply(
   agent: AgentProfile,
   childName: string,
   mission: ActiveMission,
   childUtterance: string,
   turnCount: number,
-  maxTurns: number
+  wrapStage: CallWrapStage = 'normal'
 ): ParsedAgentReply {
   const name = childName.trim() || '康康';
-  const minTurns = getMinTurnsBeforeEnd(maxTurns);
-  const explicitBye = /(拜拜|再见|挂了|挂电话)/.test(childUtterance);
-  const agreed = /(好|行|去|起来|刷牙|收到|知道|嗯|明白|马上|这就|可以|完成)/.test(childUtterance);
 
-  if ((maxTurns > 0 && turnCount >= maxTurns) || explicitBye || (agreed && turnCount >= minTurns)) {
+  if (wrapStage === 'final_goodbye') {
     return {
-      spokenText: `太棒了${name}！${agent.catchphrases[0]} M-03G 任务正式启动，${agent.name}在总部等你凯旋归来，通话结束！`,
+      spokenText: `拜拜${name}！${agent.catchphrases[0]} ${agent.name}这就冲去总部处理急事啦，等你完成任务下次再聊哦！`,
       shouldEndCall: true,
+    };
+  }
+
+  if (wrapStage === 'urgent_excuse') {
+    return {
+      spokenText: `哈哈收到啦${name}！哎呀，总部警报突然响起来了，陈司令官有急事叫${agent.name}马上赶回基地支援！我得先出发咯，你也要乖乖去完成${mission.title}哦，跟${agent.name}说声拜拜吧！`,
+      shouldEndCall: false,
     };
   }
 
@@ -148,7 +176,7 @@ export function buildDemoReply(
   ];
 
   return {
-    spokenText: followUps[(turnCount - 1) % followUps.length],
+    spokenText: followUps[(Math.max(1, turnCount) - 1) % followUps.length],
     shouldEndCall: false,
   };
 }

@@ -28,6 +28,16 @@ export interface AgentProfile {
     pitch: number;
     rate: number;
   };
+  voiceStyle: {
+    /** Pitch/formant multiplier via Web Audio playbackRate (1.0 = original) */
+    playbackRate: number;
+    /** Compensated upstream TTS speed so final speaking tempo stays natural */
+    ttsSpeedFactor: number;
+    /** Optional low-shelf bass boost/cut in dB at 220Hz */
+    bassDb: number;
+    /** Optional presence boost/cut in dB at 3000Hz */
+    presenceDb: number;
+  };
 }
 
 export interface MissionPreset {
@@ -81,3 +91,15 @@ export interface ServerHealth {
 }
 
 export type CustomAvatarMap = Partial<Record<AgentId, string>>;
+
+export interface AgentMemory {
+  facts: string[];
+  lastCallSummary: string;
+  lastCallAt: number | null;
+  callCount: number;
+}
+
+export type AgentMemoryMap = Record<AgentId, AgentMemory>;
+
+export type CallWrapStage = 'normal' | 'urgent_excuse' | 'final_goodbye';
+

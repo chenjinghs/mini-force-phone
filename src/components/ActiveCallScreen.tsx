@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Keyboard,
   Mic,
   PhoneOff,
@@ -16,14 +17,17 @@ import {
   synthesizeSpeech,
   transcribeAudio,
 } from '../services/api';
-import { buildFallbackOpening, getMinTurnsBeforeEnd } from '../services/prompt';
+import { extractAndUpdateMemory } from '../services/memory';
+import { buildFallbackOpening } from '../services/prompt';
 import { soundEngine } from '../services/ringtone';
 import { ttsPlayer } from '../services/ttsPlayer';
 import { wavRecorder } from '../services/wavRecorder';
 import {
   ActiveMission,
   AgentId,
+  AgentMemory,
   AppSettings,
+  CallWrapStage,
   ChatMessage,
   CustomAvatarMap,
 } from '../types';
@@ -40,7 +44,9 @@ interface ActiveCallScreenProps {
   settings: AppSettings;
   liveAi: boolean;
   customAvatars: CustomAvatarMap;
+  agentMemory: AgentMemory;
   preloadedOpeningPromise: Promise<PreloadedOpening> | null;
+  onMemoryUpdated: (agentId: AgentId, nextMemory: AgentMemory) => void;
   onCallEnded: () => void;
   onRequestParentUnlock: () => void;
 }
@@ -49,8 +55,13 @@ type CallPhase = 'connecting' | 'speaking' | 'listening' | 'thinking' | 'ending'
 
 const DEMO_QUICK_REPLIES = [
   '好的！我现在就去！',
-  '再让我玩一会儿嘛~',
+  '我最喜欢恐龙乐高！',
   '收到！特工出发！',
+];
+
+const DEMO_BYE_REPLIES = [
+  '拜拜！你快去打怪兽吧！',
+  '拜拜！我会乖乖完成任务的！',
 ];
 
 export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
@@ -59,13 +70,16 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
   settings,
   liveAi,
   customAvatars,
+  agentMemory,
   preloadedOpeningPromise,
+  onMemoryUpdated,
   onCallEnded,
   onRequestParentUnlock,
 }) => {
   const agent = AGENTS[agentId];
 
   const [phase, setPhase] = useState<CallPhase>('connecting');
+  const [wrapStage, setWrapStage] = useState<CallWrapStage>('normal');
   const [elapsedSec, setElapsedSec] = useState(0);
   const [turnCount, setTurnCount] = useState(0);
   const [micLevel, setMicLevel] = useState(0);
@@ -86,7 +100,9 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
   const activeRef = useRef(true);
   const historyRef = useRef<ChatMessage[]>([]);
   const turnRef = useRef(0);
+  const wrapStageRef = useRef<CallWrapStage>('normal');
   const silenceCountRef = useRef(0);
+  const memorySavedRef = useRef(false);
 
   const showToast = useCallback((msg: string) => {
     setNotice(msg);
@@ -94,6 +110,28 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
       setNotice((prev) => (prev === msg ? null : prev));
     }, 3500);
   }, []);
+
+  const persistMemoryOnce = useCallback(() => {
+    if (memorySavedRef.current) return;
+    const snapshot = [...historyRef.current];
+    if (!snapshot.some((m) => m.role === 'user')) return;
+    memorySavedRef.current = true;
+
+    void extractAndUpdateMemory({
+      agent,
+      mission,
+      history: snapshot,
+      existing: agentMemory,
+      settings,
+      liveAi,
+    })
+      .then((updated) => {
+        onMemoryUpdated(agentId, updated);
+      })
+      .catch(() => {
+        // Non-blocking memory extraction
+      });
+  }, [agent, agentId, agentMemory, liveAi, mission, onMemoryUpdated, settings]);
 
   const cleanupCallHardware = useCallback(() => {
     activeRef.current = false;
@@ -105,10 +143,11 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
 
   const finishCall = useCallback(() => {
     if (!activeRef.current) return;
+    persistMemoryOnce();
     cleanupCallHardware();
     soundEngine.playHangupCue();
     onCallEnded();
-  }, [cleanupCallHardware, onCallEnded]);
+  }, [cleanupCallHardware, onCallEnded, persistMemoryOnce]);
 
   // Call duration clock
   useEffect(() => {
@@ -133,23 +172,19 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
       if (!audioBlob && liveAi) {
         try {
           audioBlob = await synthesizeSpeech(text, agent, settings);
-        } catch (err) {
-          showToast(
-            err instanceof Error
-              ? `云端配音暂时不可用，已切换本地语音`
-              : '已切换本地语音播报'
-          );
+        } catch {
+          showToast('云端配音暂时不可用，已切换本地语音');
         }
       }
 
       if (!activeRef.current) return;
 
-      // Smoothly stop waiting breath/radio ambience right as the agent begins speaking
+      // Smoothly fade out waiting breath/radio ambience right as agent begins speaking
       soundEngine.stopThinkingAmbience();
 
       if (audioBlob) {
         try {
-          await ttsPlayer.playBlob(audioBlob);
+          await ttsPlayer.playBlob(audioBlob, agent);
           return;
         } catch {
           // Fallback cleanly to browser voice
@@ -162,7 +197,6 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
     [agent, liveAi, settings, showToast]
   );
 
-  // Forward declarations via refs so startListening <-> handleChildUtterance stay clean
   const startListeningRef = useRef<() => Promise<void>>(async () => {});
 
   const handleChildUtterance = useCallback(
@@ -191,6 +225,29 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
         { role: 'user', content: cleaned, timestamp: Date.now() },
       ];
 
+      // Determine graceful wrap-up stage (NEVER cut off abruptly!)
+      const childExplicitBye = /(拜拜|再见|先挂|挂电话)/.test(cleaned);
+      const reachedLimit = settings.maxTurns > 0 && nextTurn >= settings.maxTurns;
+      let targetStage: CallWrapStage = wrapStageRef.current;
+
+      if (wrapStageRef.current === 'urgent_excuse') {
+        // Child has responded after hearing the agent has an urgent HQ mission -> warm final goodbye!
+        targetStage = 'final_goodbye';
+      } else if (childExplicitBye) {
+        // Child initiated goodbye -> honor warmly with final goodbye
+        targetStage = 'final_goodbye';
+      } else if (reachedLimit) {
+        // Reached target turns -> do NOT abruptly hang up! Trigger exciting HQ urgent-mission excuse
+        // and stay on the line so the child can say goodbye naturally!
+        targetStage = 'urgent_excuse';
+        soundEngine.playUrgentAlertCue();
+      } else {
+        targetStage = 'normal';
+      }
+
+      wrapStageRef.current = targetStage;
+      setWrapStage(targetStage);
+
       try {
         const reply = await requestAgentReply({
           agent,
@@ -199,6 +256,8 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
           turnCount: nextTurn,
           settings,
           liveAi,
+          memory: agentMemory,
+          wrapStage: targetStage,
         });
 
         if (!activeRef.current) return;
@@ -211,17 +270,15 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
         await speakLine(reply.spokenText);
         if (!activeRef.current) return;
 
-        const minTurns = getMinTurnsBeforeEnd(settings.maxTurns);
-        const childSaidBye = /(拜拜|再见|挂了|挂电话)/.test(cleaned);
-        const hitLimit = settings.maxTurns > 0 && nextTurn >= settings.maxTurns;
-        const allowEarlyWrap = reply.shouldEndCall && (nextTurn >= minTurns || childSaidBye);
-
-        if (hitLimit || allowEarlyWrap) {
+        if (targetStage === 'final_goodbye') {
+          // Graceful, unhurried closing transition after saying goodbye
+          persistMemoryOnce();
           setPhase('ending');
           window.setTimeout(() => {
             finishCall();
-          }, 1100);
+          }, 2200);
         } else {
+          // Both 'normal' and 'urgent_excuse' keep the line open to listen to the child!
           window.setTimeout(() => {
             if (activeRef.current) {
               void startListeningRef.current();
@@ -238,7 +295,17 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
         }
       }
     },
-    [agent, finishCall, liveAi, mission, settings, showToast, speakLine]
+    [
+      agent,
+      agentMemory,
+      finishCall,
+      liveAi,
+      mission,
+      persistMemoryOnce,
+      settings,
+      showToast,
+      speakLine,
+    ]
   );
 
   const processRecordedWav = useCallback(
@@ -251,8 +318,9 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
       soundEngine.startThinkingAmbience();
 
       if (!liveAi) {
-        // In demo mode without cloud STT, prompt kid nicely via simulated friendly response
-        await handleChildUtterance('好的，我听到了！');
+        await handleChildUtterance(
+          wrapStageRef.current === 'urgent_excuse' ? '拜拜！' : '好的，我听到了！'
+        );
         return;
       }
 
@@ -285,7 +353,6 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
   const startListening = useCallback(async () => {
     if (!activeRef.current) return;
 
-    // In Demo mode or when cloud STT hit billing limit, stay in listening phase with quick-reply & text controls
     if (!liveAi || sttFallbackMode) {
       setPhase('listening');
       setSpeechActive(false);
@@ -312,22 +379,44 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
         },
         onSilenceTimeout: () => {
           if (!activeRef.current) return;
-          silenceCountRef.current += 1;
-          if (silenceCountRef.current >= 2) {
+          const childName = settings.childName || '康康';
+
+          // If we already gave the urgent-mission excuse and the child quietly walked away to do the task
+          if (wrapStageRef.current === 'urgent_excuse') {
             void (async () => {
+              wrapStageRef.current = 'final_goodbye';
+              setWrapStage('final_goodbye');
               await speakLine(
-                `看来${settings.childName || '小特工'}已经冲去执行任务啦！那我先挂断，等你凯旋归来！`
+                `那${agent.name}就先闪电赶去总部处理急事啦，${childName}拜拜，下次再给你打电话！`
               );
               if (activeRef.current) {
+                persistMemoryOnce();
                 setPhase('ending');
-                window.setTimeout(finishCall, 1000);
+                window.setTimeout(finishCall, 2000);
+              }
+            })();
+            return;
+          }
+
+          silenceCountRef.current += 1;
+          if (silenceCountRef.current >= 2) {
+            // Even on prolonged silence, wrap up warmly with an urgent HQ excuse rather than cutting cold!
+            void (async () => {
+              soundEngine.playUrgentAlertCue();
+              wrapStageRef.current = 'urgent_excuse';
+              setWrapStage('urgent_excuse');
+              await speakLine(
+                `看来${childName}已经去忙啦！正好总部也有急事叫我呢，那我先赶去基地，一会儿等你完成任务再聊，拜拜！`
+              );
+              if (activeRef.current) {
+                persistMemoryOnce();
+                setPhase('ending');
+                window.setTimeout(finishCall, 2200);
               }
             })();
           } else {
             void (async () => {
-              await speakLine(
-                `喂？${settings.childName || '小特工'}，你在听吗？快大声告诉${agent.name}吧！`
-              );
+              await speakLine(`喂？${childName}，你在听吗？快大声告诉${agent.name}吧！`);
               if (activeRef.current) {
                 window.setTimeout(() => void startListeningRef.current(), 300);
               }
@@ -347,7 +436,17 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
         noSpeechTimeoutMs: 10000,
       }
     );
-  }, [agent.name, finishCall, liveAi, processRecordedWav, settings, showToast, speakLine, sttFallbackMode]);
+  }, [
+    agent.name,
+    finishCall,
+    liveAi,
+    persistMemoryOnce,
+    processRecordedWav,
+    settings,
+    showToast,
+    speakLine,
+    sttFallbackMode,
+  ]);
 
   useEffect(() => {
     startListeningRef.current = startListening;
@@ -360,7 +459,6 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
 
     const runOpening = async () => {
       try {
-        // Warm up microphone permission right when the child answers (inside user gesture chain)
         if (liveAi) {
           wavRecorder.ensurePermission().catch(() => {});
         }
@@ -374,7 +472,7 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
             spokenText = pre.spokenText;
             prebuiltBlob = pre.audioBlob;
           } catch {
-            // Fall through to live generation
+            // Fall through
           }
         }
 
@@ -387,11 +485,13 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
               turnCount: 0,
               settings,
               liveAi,
+              memory: agentMemory,
+              wrapStage: 'normal',
               isOpening: true,
             });
             spokenText = res.spokenText;
           } catch {
-            spokenText = buildFallbackOpening(agent, settings.childName, mission);
+            spokenText = buildFallbackOpening(agent, settings.childName, mission, agentMemory);
           }
         }
 
@@ -420,16 +520,19 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
 
     return () => {
       cancelled = true;
+      persistMemoryOnce();
       cleanupCallHardware();
     };
-    // Run exactly once on call mount
+    // Run exactly once on mount
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleManualFinishSpeaking = () => {
     if (phase !== 'listening') return;
     if (!liveAi) {
-      void handleChildUtterance('好的，我现在就去！');
+      void handleChildUtterance(
+        wrapStage === 'urgent_excuse' ? '拜拜！' : '好的，我现在就去！'
+      );
       return;
     }
     const blob = wavRecorder.stopAndGetBlob();
@@ -469,6 +572,7 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
       setHoldProgress(pct);
       if (pct >= 100) {
         stopHold();
+        persistMemoryOnce();
         cleanupCallHardware();
         onRequestParentUnlock();
       }
@@ -482,7 +586,6 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
     setHoldProgress(0);
   };
 
-  // Build 7 dynamic waveform bars from micLevel
   const waveHeights = [0.45, 0.72, 1.0, 0.85, 1.0, 0.7, 0.45].map((weight, idx) => {
     if (phase === 'speaking') {
       return 14 + ((elapsedSec * 7 + idx * 11) % 24);
@@ -497,16 +600,22 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
     phase === 'connecting'
       ? '正在接通特工总部...'
       : phase === 'speaking'
-        ? `${agent.name}正在说话...`
+        ? wrapStage === 'urgent_excuse'
+          ? `${agent.name}收到总部急事呼叫...`
+          : `${agent.name}正在说话...`
         : phase === 'listening'
-          ? liveAi && !sttFallbackMode
-            ? speechActive
-              ? '听到了！继续说，说完停一下自动发送'
-              : '轮到你说话啦，直接大声说就行！'
-            : '点下方快捷回复或输入一句话继续聊'
+          ? wrapStage === 'urgent_excuse'
+            ? `和${agent.name}说声拜拜吧！`
+            : liveAi && !sttFallbackMode
+              ? speechActive
+                ? '听到了！继续说，说完停一下自动发送'
+                : '轮到你说话啦，直接大声说就行！'
+              : '点下方快捷回复或输入一句话继续聊'
           : phase === 'thinking'
             ? `${agent.name}正在听并思考...`
-            : '任务已启动，即将结束通话！';
+            : `${agent.name}已紧急出发 · 加密信号正在断开...`;
+
+  const quickReplies = wrapStage === 'urgent_excuse' ? DEMO_BYE_REPLIES : DEMO_QUICK_REPLIES;
 
   return (
     <div
@@ -552,7 +661,7 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
             type="button"
             onClick={() => setShowTextInput((v) => !v)}
             className="w-9 h-9 rounded-full bg-black/30 border border-white/15 flex items-center justify-center text-white/70 active:scale-95"
-            title="切换文字输入（家长辅助/静音环境）"
+            title="切换文字输入"
             aria-label="文字输入"
           >
             <Keyboard className="w-4 h-4" />
@@ -586,6 +695,16 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
           </button>
         </div>
       </div>
+
+      {/* HQ Urgent Mission Dispatch Banner (shows when agent receives urgent HQ excuse) */}
+      {wrapStage !== 'normal' && (
+        <div className="z-20 mx-auto mt-2 px-4 py-1.5 rounded-full bg-amber-500/25 border border-amber-400/70 text-amber-200 text-xs font-extrabold flex items-center gap-1.5 animate-pulse backdrop-blur-md">
+          <AlertTriangle className="w-3.5 h-3.5 text-amber-300" />
+          {wrapStage === 'urgent_excuse'
+            ? '特工总部发来紧急任务呼叫！'
+            : `${agent.name}正在出发前往总部...`}
+        </div>
+      )}
 
       {/* Toast Notification */}
       {notice && (
@@ -672,9 +791,7 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
             </div>
             {lastChildLine && (
               <div className="text-xs text-emerald-200/90 border-t border-white/10 pt-2">
-                <span className="font-bold mr-1.5">
-                  {settings.childName || '小特工'}:
-                </span>
+                <span className="font-bold mr-1.5">{settings.childName || '康康'}:</span>
                 {lastChildLine}
               </div>
             )}
@@ -687,7 +804,7 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
         {/* Quick reply buttons for Demo mode or STT billing fallback */}
         {(!liveAi || sttFallbackMode) && phase === 'listening' && (
           <div className="flex flex-wrap justify-center gap-2">
-            {DEMO_QUICK_REPLIES.map((reply) => (
+            {quickReplies.map((reply) => (
               <button
                 key={reply}
                 type="button"
@@ -728,7 +845,7 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
               className="flex-1 h-14 rounded-full bg-gradient-to-r from-emerald-500 to-teal-500 text-white font-black text-base shadow-[0_6px_24px_rgba(16,185,129,0.45)] flex items-center justify-center gap-2 active:scale-95 transition border-2 border-emerald-200/50"
             >
               <Mic className="w-5 h-5" />
-              我说完了 · 发送
+              {wrapStage === 'urgent_excuse' ? '说拜拜 · 发送' : '我说完了 · 发送'}
             </button>
           )}
 
@@ -746,10 +863,15 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
           <button
             type="button"
             onClick={finishCall}
-            className="w-16 h-16 rounded-full bg-gradient-to-br from-rose-500 to-red-700 text-white flex items-center justify-center shadow-[0_6px_24px_rgba(239,68,68,0.5)] active:scale-90 transition border-2 border-red-300/40 shrink-0"
+            className={`h-16 rounded-full bg-gradient-to-br from-rose-500 to-red-700 text-white flex items-center justify-center shadow-[0_6px_24px_rgba(239,68,68,0.5)] active:scale-90 transition border-2 border-red-300/40 shrink-0 ${
+              wrapStage === 'urgent_excuse' ? 'px-5 gap-2 animate-pulse' : 'w-16'
+            }`}
             aria-label="挂断通话"
           >
-            <PhoneOff className="w-7 h-7" />
+            <PhoneOff className="w-6 h-6" />
+            {wrapStage === 'urgent_excuse' && (
+              <span className="text-sm font-black whitespace-nowrap">说拜拜挂断</span>
+            )}
           </button>
         </div>
       </div>

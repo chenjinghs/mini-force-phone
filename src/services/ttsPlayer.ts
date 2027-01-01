@@ -1,19 +1,35 @@
 import { AgentProfile } from '../types';
 
 /**
- * Plays TTS audio blobs with mobile autoplay unlock, plus clean fallback to
- * browser SpeechSynthesis when in Demo mode or if remote TTS fails.
+ * Plays TTS audio blobs with per-agent Web Audio acoustic character shaping
+ * (distinct pitch/formant & EQ per squad member so Volt, Sammy, Max, and Lucy
+ * sound unmistakably distinct!), with seamless <audio> and SpeechSynthesis fallbacks.
  */
 class TtsPlayer {
+  private audioCtx: AudioContext | null = null;
+  private activeSource: AudioBufferSourceNode | null = null;
   private audioEl: HTMLAudioElement | null = null;
   private currentUrl: string | null = null;
   private activeResolve: (() => void) | null = null;
+
+  private ensureAudioCtx(): AudioContext | null {
+    const AudioCtxClass =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtxClass) return null;
+    if (!this.audioCtx || this.audioCtx.state === 'closed') {
+      this.audioCtx = new AudioCtxClass();
+    }
+    if (this.audioCtx.state === 'suspended') {
+      this.audioCtx.resume().catch(() => {});
+    }
+    return this.audioCtx;
+  }
 
   private ensureAudioEl(): HTMLAudioElement {
     if (!this.audioEl) {
       this.audioEl = new Audio();
       this.audioEl.preload = 'auto';
-      // Required for smooth inline playback on mobile browsers
       this.audioEl.setAttribute('playsinline', 'true');
     }
     return this.audioEl;
@@ -21,8 +37,8 @@ class TtsPlayer {
 
   /** Call inside a user click/tap gesture to unlock mobile audio playback. */
   unlock(): void {
+    this.ensureAudioCtx();
     const audio = this.ensureAudioEl();
-    // Play a tiny silent wav data URI to unlock autoplay permission on Android/iOS
     const silentWav =
       'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
     audio.src = silentWav;
@@ -39,6 +55,16 @@ class TtsPlayer {
   }
 
   stop(): void {
+    if (this.activeSource) {
+      this.activeSource.onended = null;
+      try {
+        this.activeSource.stop();
+        this.activeSource.disconnect();
+      } catch {
+        // ignore already stopped
+      }
+      this.activeSource = null;
+    }
     if (this.audioEl) {
       this.audioEl.onended = null;
       this.audioEl.onerror = null;
@@ -49,7 +75,7 @@ class TtsPlayer {
       URL.revokeObjectURL(this.currentUrl);
       this.currentUrl = null;
     }
-    if ('speechSynthesis' in window) {
+    if (typeof window.speechSynthesis !== 'undefined') {
       try {
         window.speechSynthesis.cancel();
       } catch {
@@ -63,8 +89,67 @@ class TtsPlayer {
     }
   }
 
-  playBlob(blob: Blob): Promise<void> {
+  async playBlob(blob: Blob, agent?: AgentProfile): Promise<void> {
     this.stop();
+
+    // Prefer Web Audio decoding so we can apply exact per-agent pitch/formant & EQ shaping
+    const ctx = this.ensureAudioCtx();
+    if (ctx && agent) {
+      try {
+        if (ctx.state === 'suspended') {
+          await ctx.resume();
+        }
+        const rawBuf = await blob.arrayBuffer();
+        const decoded = await ctx.decodeAudioData(rawBuf.slice(0));
+
+        return await new Promise<void>((resolve) => {
+          const source = ctx.createBufferSource();
+          source.buffer = decoded;
+          source.playbackRate.value = agent.voiceStyle.playbackRate;
+
+          // 2-band gentle character EQ (low-shelf warmth + high-mid presence)
+          const bass = ctx.createBiquadFilter();
+          bass.type = 'lowshelf';
+          bass.frequency.value = 220;
+          bass.gain.value = agent.voiceStyle.bassDb;
+
+          const presence = ctx.createBiquadFilter();
+          presence.type = 'peaking';
+          presence.frequency.value = 3000;
+          presence.Q.value = 1.1;
+          presence.gain.value = agent.voiceStyle.presenceDb;
+
+          source.connect(bass);
+          bass.connect(presence);
+          presence.connect(ctx.destination);
+
+          this.activeSource = source;
+          this.activeResolve = resolve;
+
+          source.onended = () => {
+            if (this.activeSource === source) {
+              this.activeSource = null;
+            }
+            if (this.activeResolve === resolve) {
+              this.activeResolve = null;
+            }
+            try {
+              source.disconnect();
+              bass.disconnect();
+              presence.disconnect();
+            } catch {
+              // ignore
+            }
+            resolve();
+          };
+
+          source.start(0);
+        });
+      } catch {
+        // Fall back to standard <audio> element below
+      }
+    }
+
     return new Promise((resolve, reject) => {
       const audio = this.ensureAudioEl();
       const url = URL.createObjectURL(blob);
@@ -92,6 +177,17 @@ class TtsPlayer {
 
       audio.volume = 1.0;
       audio.src = url;
+      if (agent) {
+        const audioWithPitch = audio as HTMLAudioElement & {
+          preservesPitch?: boolean;
+          webkitPreservesPitch?: boolean;
+        };
+        audioWithPitch.preservesPitch = false;
+        audioWithPitch.webkitPreservesPitch = false;
+        audio.playbackRate = agent.voiceStyle.playbackRate;
+      } else {
+        audio.playbackRate = 1.0;
+      }
       audio.play().catch((err) => {
         cleanup();
         reject(err);
@@ -132,7 +228,6 @@ class TtsPlayer {
       utterance.onend = done;
       utterance.onerror = done;
 
-      // Safety timeout in case Android speechSynthesis fails to fire onend
       window.setTimeout(done, Math.max(3500, text.length * 260));
       window.speechSynthesis.speak(utterance);
     });

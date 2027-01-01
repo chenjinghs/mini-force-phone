@@ -154,6 +154,16 @@ class SoundEngine {
     this.playTone(587.33, 0.065, 0.08, 0.07, 'sine');
   }
 
+  /** Friendly, exciting M-03G HQ urgent-dispatch alert (signals agent has an urgent mission). */
+  playUrgentAlertCue(): void {
+    this.unlock();
+    this.playTone(880, 0.0, 0.1, 0.15, 'triangle');
+    this.playTone(1174.66, 0.12, 0.1, 0.16, 'triangle');
+    this.playTone(1396.91, 0.24, 0.16, 0.16, 'triangle');
+    this.playTone(1174.66, 0.44, 0.12, 0.12, 'sine');
+    this.safeVibrate([80, 70, 80]);
+  }
+
   /**
    * Starts a gentle, lifelike waiting soundscape while AI transcribes & generates a reply:
    * - Very subtle warm comm-channel room tone (makes the call feel live, not frozen)

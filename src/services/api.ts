@@ -1,7 +1,9 @@
 import {
   ActiveMission,
+  AgentMemory,
   AgentProfile,
   AppSettings,
+  CallWrapStage,
   ChatMessage,
   ServerHealth,
 } from '../types';
@@ -51,14 +53,26 @@ export async function requestAgentReply(params: {
   turnCount: number;
   settings: AppSettings;
   liveAi: boolean;
+  memory?: AgentMemory;
+  wrapStage?: CallWrapStage;
   isOpening?: boolean;
 }): Promise<ParsedAgentReply> {
-  const { agent, mission, history, turnCount, settings, liveAi, isOpening } = params;
+  const {
+    agent,
+    mission,
+    history,
+    turnCount,
+    settings,
+    liveAi,
+    memory,
+    wrapStage = 'normal',
+    isOpening,
+  } = params;
 
   if (!liveAi) {
     if (isOpening) {
       return {
-        spokenText: buildFallbackOpening(agent, settings.childName, mission),
+        spokenText: buildFallbackOpening(agent, settings.childName, mission, memory),
         shouldEndCall: false,
       };
     }
@@ -69,7 +83,7 @@ export async function requestAgentReply(params: {
       mission,
       lastUser,
       turnCount,
-      settings.maxTurns
+      wrapStage
     );
   }
 
@@ -79,7 +93,9 @@ export async function requestAgentReply(params: {
     settings.childAge,
     mission,
     turnCount,
-    settings.maxTurns
+    settings.maxTurns,
+    memory,
+    wrapStage
   );
 
   const messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
@@ -87,9 +103,12 @@ export async function requestAgentReply(params: {
   ];
 
   if (isOpening) {
+    const hasMemory = Boolean(memory && (memory.facts.length > 0 || memory.lastCallSummary));
     messages.push({
       role: 'user',
-      content: `（电话刚刚接通，请用${agent.name}的口吻热情打招呼，并顺畅引出今天的任务「${mission.title}」）`,
+      content: hasMemory
+        ? `（电话刚刚接通，请用${agent.name}的口吻热情打招呼，可顺嘴自然带出一句你记得的上次小事，并顺畅引出今天的任务「${mission.title}」）`
+        : `（电话刚刚接通，请用${agent.name}的口吻热情打招呼，并顺畅引出今天的任务「${mission.title}」）`,
     });
   } else {
     for (const msg of history) {
@@ -154,6 +173,9 @@ export async function synthesizeSpeech(
   settings: AppSettings
 ): Promise<Blob> {
   const voice = settings.agentVoices[agent.id] || agent.defaultVoices.zhipu;
+  // Compensate upstream TTS speed for each agent's Web Audio pitch-shift rate so speaking tempo stays natural
+  const rawSpeed = settings.ttsSpeed * agent.voiceStyle.ttsSpeedFactor;
+  const compensatedSpeed = Number(Math.max(0.55, Math.min(1.6, rawSpeed)).toFixed(2));
 
   const res = await fetch('/api/tts', {
     method: 'POST',
@@ -164,7 +186,7 @@ export async function synthesizeSpeech(
       model: settings.ttsModel,
       voice,
       input: text,
-      speed: settings.ttsSpeed,
+      speed: compensatedSpeed,
     }),
   });
 

@@ -1,21 +1,26 @@
 import React, { useState } from 'react';
 import {
+  BookHeart,
   CheckCircle2,
   Eye,
   EyeOff,
   ImagePlus,
+  Plus,
   RotateCcw,
   Sliders,
+  Trash2,
   Users,
   Volume2,
   X,
 } from 'lucide-react';
 import { AGENT_LIST, ZHIPU_VOICES } from '../data/agents';
 import { synthesizeSpeech } from '../services/api';
+import { createEmptyMemory, formatMemoryTime } from '../services/memory';
 import { compressAvatarFile, getDefaultVoicesForProvider } from '../services/storage';
 import { ttsPlayer } from '../services/ttsPlayer';
 import {
   AgentId,
+  AgentMemoryMap,
   AppSettings,
   CustomAvatarMap,
   ProviderId,
@@ -27,8 +32,10 @@ interface SettingsModalProps {
   settings: AppSettings;
   health: ServerHealth;
   customAvatars: CustomAvatarMap;
+  agentMemories: AgentMemoryMap;
   onChangeSettings: (next: AppSettings) => void;
   onChangeAvatars: (next: CustomAvatarMap) => void;
+  onChangeMemories: (next: AgentMemoryMap) => void;
   onClose: () => void;
 }
 
@@ -89,14 +96,54 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   settings,
   health,
   customAvatars,
+  agentMemories,
   onChangeSettings,
   onChangeAvatars,
+  onChangeMemories,
   onClose,
 }) => {
-  const [tab, setTab] = useState<'api' | 'agents'>('api');
+  const [tab, setTab] = useState<'api' | 'agents' | 'memory'>('api');
   const [showKey, setShowKey] = useState(false);
   const [testingAgent, setTestingAgent] = useState<AgentId | null>(null);
   const [testMsg, setTestMsg] = useState<string | null>(null);
+  const [newFactByAgent, setNewFactByAgent] = useState<Record<AgentId, string>>({
+    volt: '',
+    sammy: '',
+    lucy: '',
+    max: '',
+  });
+
+  const handleAddFact = (agentId: AgentId) => {
+    const fact = newFactByAgent[agentId].trim();
+    if (!fact) return;
+    const current = agentMemories[agentId];
+    const nextFacts = [...current.facts.filter((f) => f !== fact), fact].slice(-12);
+    onChangeMemories({
+      ...agentMemories,
+      [agentId]: { ...current, facts: nextFacts },
+    });
+    setNewFactByAgent((prev) => ({ ...prev, [agentId]: '' }));
+    setTestMsg('已写入队员记忆本，下次通话队员就会“记得”这件事！');
+  };
+
+  const handleRemoveFact = (agentId: AgentId, idx: number) => {
+    const current = agentMemories[agentId];
+    onChangeMemories({
+      ...agentMemories,
+      [agentId]: {
+        ...current,
+        facts: current.facts.filter((_, i) => i !== idx),
+      },
+    });
+  };
+
+  const handleClearMemory = (agentId: AgentId) => {
+    onChangeMemories({
+      ...agentMemories,
+      [agentId]: createEmptyMemory(),
+    });
+    setTestMsg('已清空该队员的聊天记忆。');
+  };
 
   const serverHasKey =
     (settings.provider === 'zhipu' && health.configured.zhipu) ||
@@ -139,7 +186,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         setTestMsg('已使用手机本地语音试听（配置 API Key 后可体验拟真角色配音）');
       } else {
         const blob = await synthesizeSpeech(sample, agent, settings);
-        await ttsPlayer.playBlob(blob);
+        await ttsPlayer.playBlob(blob, agent);
         setTestMsg(`${agent.name} 云端角色配音试听成功！`);
       }
     } catch (err) {
@@ -169,26 +216,36 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
       {/* Tabs */}
       <div className="px-5 pt-3">
-        <div className="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-slate-900 border border-slate-800">
+        <div className="grid grid-cols-3 gap-1.5 p-1 rounded-2xl bg-slate-900 border border-slate-800">
           <button
             type="button"
             onClick={() => setTab('api')}
-            className={`py-2.5 rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition ${
+            className={`py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition ${
               tab === 'api' ? 'bg-sky-500 text-white shadow' : 'text-slate-400'
             }`}
           >
-            <Sliders className="w-4 h-4" />
-            AI 与语音接口
+            <Sliders className="w-3.5 h-3.5" />
+            接口设置
           </button>
           <button
             type="button"
             onClick={() => setTab('agents')}
-            className={`py-2.5 rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition ${
+            className={`py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition ${
               tab === 'agents' ? 'bg-sky-500 text-white shadow' : 'text-slate-400'
             }`}
           >
-            <Users className="w-4 h-4" />
-            队员头像与音色
+            <Users className="w-3.5 h-3.5" />
+            头像音色
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('memory')}
+            className={`py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition ${
+              tab === 'memory' ? 'bg-sky-500 text-white shadow' : 'text-slate-400'
+            }`}
+          >
+            <BookHeart className="w-3.5 h-3.5" />
+            队员记忆本
           </button>
         </div>
       </div>
@@ -430,7 +487,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
             </div>
           </>
-        ) : (
+        ) : tab === 'agents' ? (
           <div className="space-y-4">
             <p className="text-xs text-slate-400 leading-relaxed">
               可直接从手机相册上传动画剧照替换队员头像（仅保存在你的手机本地）；也可为每位队员选择不同音色，或粘贴你在智谱/硅基流动复刻的专属音色 ID。
@@ -546,6 +603,111 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       placeholder="输入音色 ID"
                       className="w-full h-9 rounded-xl bg-slate-950 border border-slate-700 px-3 text-xs font-mono text-sky-200"
                     />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="space-y-4">
+            <p className="text-xs text-slate-400 leading-relaxed">
+              每次通话后，队员会自动记住和{settings.childName || '康康'}聊过的关键小事（仅存于本机）。你也可以提前手动添加“秘密情报”，下次打电话队员就会惊喜地提出来！
+            </p>
+
+            {AGENT_LIST.map((agent) => {
+              const mem = agentMemories[agent.id];
+              return (
+                <div
+                  key={agent.id}
+                  className="rounded-2xl bg-slate-900/80 border border-slate-800 p-4 space-y-3"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <AgentAvatar
+                        agentId={agent.id}
+                        customUrl={customAvatars[agent.id]}
+                        size="sm"
+                      />
+                      <div>
+                        <div className="font-black text-sm text-white">
+                          {agent.name}的记忆本
+                        </div>
+                        <div className="text-[11px] text-slate-400">
+                          {mem.callCount > 0
+                            ? `已通话 ${mem.callCount} 次${mem.lastCallAt ? ` · 上次 ${formatMemoryTime(mem.lastCallAt)}` : ''}`
+                            : '暂未通话记录'}
+                        </div>
+                      </div>
+                    </div>
+
+                    {(mem.facts.length > 0 || mem.lastCallSummary) && (
+                      <button
+                        type="button"
+                        onClick={() => handleClearMemory(agent.id)}
+                        className="px-2.5 py-1.5 rounded-xl bg-slate-800 text-slate-400 hover:text-rose-300 text-[11px] font-bold flex items-center gap-1"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        清空
+                      </button>
+                    )}
+                  </div>
+
+                  {mem.lastCallSummary && (
+                    <div className="rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-2 text-xs text-slate-300">
+                      <span className="text-sky-400 font-bold mr-1">上次聊了：</span>
+                      {mem.lastCallSummary}
+                    </div>
+                  )}
+
+                  {mem.facts.length > 0 ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {mem.facts.map((fact, idx) => (
+                        <span
+                          key={`${fact}-${idx}`}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-sky-500/15 border border-sky-400/30 text-xs text-sky-100"
+                        >
+                          <span>{fact}</span>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveFact(agent.id, idx)}
+                            className="text-sky-300/70 hover:text-rose-300"
+                            aria-label="删除记忆"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="text-xs text-slate-500 italic">
+                      还没有记住的专属小事，聊完一通电话或手动添加一条吧～
+                    </div>
+                  )}
+
+                  <div className="flex items-center gap-2 pt-1">
+                    <input
+                      type="text"
+                      value={newFactByAgent[agent.id]}
+                      onChange={(e) =>
+                        setNewFactByAgent((prev) => ({ ...prev, [agent.id]: e.target.value }))
+                      }
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleAddFact(agent.id);
+                        }
+                      }}
+                      placeholder={`给${agent.name}加一条秘密记忆（如：喜欢霸王龙）`}
+                      className="flex-1 h-9 rounded-xl bg-slate-950 border border-slate-700 px-3 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleAddFact(agent.id)}
+                      className="h-9 px-3 rounded-xl bg-sky-500 text-white text-xs font-bold flex items-center gap-1 active:scale-95"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      添加
+                    </button>
                   </div>
                 </div>
               );

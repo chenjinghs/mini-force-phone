@@ -13,6 +13,7 @@ import {
   requestAgentReply,
   synthesizeSpeech,
 } from './services/api';
+import { loadAgentMemories, saveAgentMemories } from './services/memory';
 import { buildFallbackOpening } from './services/prompt';
 import { soundEngine } from './services/ringtone';
 import {
@@ -25,6 +26,8 @@ import { ttsPlayer } from './services/ttsPlayer';
 import {
   ActiveMission,
   AgentId,
+  AgentMemory,
+  AgentMemoryMap,
   AppScreen,
   AppSettings,
   CustomAvatarMap,
@@ -70,6 +73,9 @@ export default function App() {
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [customAvatars, setCustomAvatars] = useState<CustomAvatarMap>(() =>
     loadCustomAvatars()
+  );
+  const [agentMemories, setAgentMemories] = useState<AgentMemoryMap>(() =>
+    loadAgentMemories()
   );
   const [health, setHealth] = useState<ServerHealth>({
     ok: false,
@@ -125,6 +131,19 @@ export default function App() {
   const updateAvatars = useCallback((next: CustomAvatarMap) => {
     setCustomAvatars(next);
     saveCustomAvatars(next);
+  }, []);
+
+  const updateMemories = useCallback((next: AgentMemoryMap) => {
+    setAgentMemories(next);
+    saveAgentMemories(next);
+  }, []);
+
+  const handleSingleMemoryUpdated = useCallback((agentId: AgentId, nextMemory: AgentMemory) => {
+    setAgentMemories((prev) => {
+      const updated = { ...prev, [agentId]: nextMemory };
+      saveAgentMemories(updated);
+      return updated;
+    });
   }, []);
 
   const liveAi = useMemo(() => isLiveAiAvailable(settings, health), [settings, health]);
@@ -185,6 +204,7 @@ export default function App() {
   const startOpeningPreload = useCallback(
     (agentId: AgentId, mission: ActiveMission) => {
       const agent = AGENTS[agentId];
+      const memory = agentMemories[agentId];
       preloadOpeningRef.current = (async (): Promise<PreloadedOpening> => {
         let spokenText = '';
         try {
@@ -195,11 +215,13 @@ export default function App() {
             turnCount: 0,
             settings,
             liveAi,
+            memory,
+            wrapStage: 'normal',
             isOpening: true,
           });
           spokenText = reply.spokenText;
         } catch {
-          spokenText = buildFallbackOpening(agent, settings.childName, mission);
+          spokenText = buildFallbackOpening(agent, settings.childName, mission, memory);
         }
 
         let audioBlob: Blob | null = null;
@@ -214,7 +236,7 @@ export default function App() {
         return { spokenText, audioBlob };
       })();
     },
-    [liveAi, settings]
+    [agentMemories, liveAi, settings]
   );
 
   const handleLaunchCall = useCallback(() => {
@@ -353,7 +375,9 @@ export default function App() {
           settings={settings}
           liveAi={liveAi}
           customAvatars={customAvatars}
+          agentMemory={agentMemories[selectedAgent]}
           preloadedOpeningPromise={preloadOpeningRef.current}
+          onMemoryUpdated={handleSingleMemoryUpdated}
           onCallEnded={handleCallEnded}
           onRequestParentUnlock={() => setShowParentLock(true)}
         />
@@ -375,8 +399,10 @@ export default function App() {
           settings={settings}
           health={health}
           customAvatars={customAvatars}
+          agentMemories={agentMemories}
           onChangeSettings={updateSettings}
           onChangeAvatars={updateAvatars}
+          onChangeMemories={updateMemories}
           onClose={() => setShowSettings(false)}
         />
       )}

@@ -352,7 +352,7 @@ export const ParentConsole: React.FC<ParentConsoleProps> = ({
             <div className="flex items-center justify-between text-xs">
               <span className="font-bold text-slate-300 flex items-center gap-1.5">
                 <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-                智能收尾上限（答应任务也会自动告别挂断）
+                对话轮数（到达后由总部急事温柔引导告别，不突然挂断）
               </span>
             </div>
             <div className="grid grid-cols-4 gap-1.5">
