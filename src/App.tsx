@@ -18,8 +18,10 @@ import { buildFallbackOpening } from './services/prompt';
 import { soundEngine } from './services/ringtone';
 import {
   loadCustomAvatars,
+  loadEnergyStars,
   loadSettings,
   saveCustomAvatars,
+  saveEnergyStars,
   saveSettings,
 } from './services/storage';
 import { ttsPlayer } from './services/ttsPlayer';
@@ -77,6 +79,8 @@ export default function App() {
   const [agentMemories, setAgentMemories] = useState<AgentMemoryMap>(() =>
     loadAgentMemories()
   );
+  const [energyStars, setEnergyStars] = useState<number>(() => loadEnergyStars());
+  const [overrideMission, setOverrideMission] = useState<ActiveMission | null>(null);
   const [health, setHealth] = useState<ServerHealth>({
     ok: false,
     configured: { zhipu: false, siliconflow: false, custom: false },
@@ -146,9 +150,18 @@ export default function App() {
     });
   }, []);
 
+  const handleEarnStar = useCallback(() => {
+    setEnergyStars((prev) => {
+      const next = prev + 1;
+      saveEnergyStars(next);
+      return next;
+    });
+  }, []);
+
   const liveAi = useMemo(() => isLiveAiAvailable(settings, health), [settings, health]);
 
   const activeMission: ActiveMission = useMemo(() => {
+    if (overrideMission) return overrideMission;
     const trimmed = customMissionText.trim();
     if (trimmed) {
       return {
@@ -166,7 +179,7 @@ export default function App() {
       instruction: preset.instruction,
       isCustom: false,
     };
-  }, [customMissionText, selectedPresetId]);
+  }, [customMissionText, overrideMission, selectedPresetId]);
 
   const clearCountdown = useCallback(() => {
     if (countdownTimerRef.current !== null) {
@@ -252,6 +265,7 @@ export default function App() {
   );
 
   const handleLaunchCall = useCallback(() => {
+    setOverrideMission(null);
     // Unlock mobile audio & enter immersive fullscreen right inside the parent's tap gesture!
     soundEngine.unlock();
     ttsPlayer.unlock();
@@ -292,11 +306,11 @@ export default function App() {
 
   const handleAcceptCall = useCallback(() => {
     soundEngine.stopRingtone();
-    soundEngine.playPickupCue();
+    soundEngine.playAgentIntroFx(selectedAgent);
     ttsPlayer.unlock();
     void enterFullscreen();
     setScreen('incall');
-  }, []);
+  }, [selectedAgent]);
 
   const handleDeclineCall = useCallback(() => {
     soundEngine.stopRingtone();
@@ -314,9 +328,55 @@ export default function App() {
     ttsPlayer.stop();
     releaseWakeLock();
     void exitFullscreen();
+    setOverrideMission(null);
     setShowParentLock(false);
     setScreen('console');
   }, [clearCountdown, releaseWakeLock]);
+
+  /**
+   * Triggers a celebratory 3-second incoming inspection & medal-award call from a teammate
+   * after the child finishes a post-call task challenge!
+   */
+  const handleRequestVictoryCallback = useCallback(
+    (teammateId: AgentId) => {
+      const completedTitle = activeMission.title;
+      const victoryMission: ActiveMission = {
+        id: 'praise',
+        title: `验收夸奖：${completedTitle}`,
+        instruction: `${settings.childName || '康康'}刚刚出色完成了「${completedTitle}」挑战，点亮了第 ${energyStars} 颗特工能量星！你是刚刚听说好消息赶来祝贺他的队友，请超级热情地夸奖他、为他颁发想象中的 M-03G 超级英雄勋章，并开心地聊几句！`,
+        isCustom: true,
+      };
+      setSelectedAgent(teammateId);
+      setOverrideMission(victoryMission);
+      soundEngine.unlock();
+      ttsPlayer.unlock();
+      void enterFullscreen();
+      startOpeningPreload(teammateId, victoryMission);
+
+      const delay = 3;
+      setRemainingSeconds(delay);
+      setScreen('standby');
+      clearCountdown();
+      let left = delay;
+      countdownTimerRef.current = window.setInterval(() => {
+        left -= 1;
+        if (left <= 0) {
+          setRemainingSeconds(0);
+          triggerRinging();
+        } else {
+          setRemainingSeconds(left);
+        }
+      }, 1000);
+    },
+    [
+      activeMission.title,
+      clearCountdown,
+      energyStars,
+      settings.childName,
+      startOpeningPreload,
+      triggerRinging,
+    ]
+  );
 
   const handleToggleFullscreen = useCallback(() => {
     if (document.fullscreenElement) {
@@ -354,6 +414,7 @@ export default function App() {
           onLaunchCall={handleLaunchCall}
           isFullscreen={isFullscreen}
           onToggleFullscreen={handleToggleFullscreen}
+          energyStars={energyStars}
         />
       )}
 
@@ -402,6 +463,11 @@ export default function App() {
           mission={activeMission}
           childName={settings.childName}
           customAvatars={customAvatars}
+          energyStars={energyStars}
+          settings={settings}
+          liveAi={liveAi}
+          onEarnStar={handleEarnStar}
+          onRequestVictoryCallback={handleRequestVictoryCallback}
           onRequestParentUnlock={() => setShowParentLock(true)}
         />
       )}

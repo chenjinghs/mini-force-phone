@@ -65,6 +65,30 @@ const DEMO_BYE_REPLIES = [
   '拜拜！我会乖乖完成任务的！',
 ];
 
+/**
+ * Splits a multi-clause Chinese reply into at most 2 natural chunks so the first
+ * chunk can be synthesized & played in ~0.7s while the second chunk synthesizes in parallel.
+ */
+function splitIntoSpeechChunks(text: string): string[] {
+  const clean = text.trim();
+  if (clean.length <= 20) return [clean];
+
+  // Prefer splitting right after the first sentence-ending punctuation
+  for (let i = 7; i <= clean.length - 6; i++) {
+    if ('。！？!?'.includes(clean[i])) {
+      return [clean.slice(0, i + 1).trim(), clean.slice(i + 1).trim()].filter(Boolean);
+    }
+  }
+  // Fallback: split at first natural comma pause within a comfortable opening window
+  const maxCommaIdx = Math.min(26, clean.length - 6);
+  for (let i = 8; i <= maxCommaIdx; i++) {
+    if ('，,；;'.includes(clean[i])) {
+      return [clean.slice(0, i + 1).trim(), clean.slice(i + 1).trim()].filter(Boolean);
+    }
+  }
+  return [clean];
+}
+
 export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
   agentId,
   mission,
@@ -168,40 +192,66 @@ export const ActiveCallScreen: React.FC<ActiveCallScreenProps> = ({
     return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   };
 
-  // Speak text using cloud TTS (with automatic fallback to browser SpeechSynthesis)
+  // Speak text using parallel split-sentence cloud TTS (cuts first-audio latency in half!)
   const speakLine = useCallback(
     async (text: string, token: number, prebuiltBlob?: Blob | null) => {
       if (!activeRef.current || turnTokenRef.current !== token) return;
 
-      let audioBlob = prebuiltBlob ?? null;
-      if (!audioBlob && liveAi) {
+      // Fast path: preloaded opening audio already ready
+      if (prebuiltBlob) {
+        soundEngine.stopThinkingAmbience();
+        setPhase('speaking');
+        setLastAgentLine(text);
         try {
-          audioBlob = await synthesizeSpeech(text, agent, settings);
-        } catch {
-          if (activeRef.current && turnTokenRef.current === token) {
-            showToast('云端配音暂时不可用，已切换本地语音');
-          }
-        }
-      }
-
-      if (!activeRef.current || turnTokenRef.current !== token) return;
-
-      // Sync subtitles, glowing aura, and audio playback at the exact moment audio is ready
-      soundEngine.stopThinkingAmbience();
-      setPhase('speaking');
-      setLastAgentLine(text);
-
-      if (audioBlob) {
-        try {
-          await ttsPlayer.playBlob(audioBlob, agent);
+          await ttsPlayer.playBlob(prebuiltBlob, agent);
           return;
         } catch {
-          // Fallback cleanly to browser voice
+          if (!activeRef.current || turnTokenRef.current !== token) return;
+          await ttsPlayer.speakWithBrowser(text, agent);
+          return;
         }
       }
 
-      if (!activeRef.current || turnTokenRef.current !== token) return;
-      await ttsPlayer.speakWithBrowser(text, agent);
+      if (!liveAi) {
+        soundEngine.stopThinkingAmbience();
+        setPhase('speaking');
+        setLastAgentLine(text);
+        await ttsPlayer.speakWithBrowser(text, agent);
+        return;
+      }
+
+      const chunks = splitIntoSpeechChunks(text);
+      // Fire synthesis requests for all chunks in parallel immediately
+      const blobPromises = chunks.map((chunk) =>
+        synthesizeSpeech(chunk, agent, settings).catch(() => null)
+      );
+
+      let startedSpeakingUi = false;
+      for (let i = 0; i < chunks.length; i++) {
+        const blob = await blobPromises[i];
+        if (!activeRef.current || turnTokenRef.current !== token) return;
+
+        if (!startedSpeakingUi) {
+          startedSpeakingUi = true;
+          soundEngine.stopThinkingAmbience();
+          setPhase('speaking');
+          setLastAgentLine(text);
+        }
+
+        if (blob) {
+          try {
+            await ttsPlayer.playBlob(blob, agent);
+            continue;
+          } catch {
+            // Fall through to browser speech for this chunk
+          }
+        } else if (i === 0) {
+          showToast('云端配音暂时不可用，已切换本地语音');
+        }
+
+        if (!activeRef.current || turnTokenRef.current !== token) return;
+        await ttsPlayer.speakWithBrowser(chunks[i], agent);
+      }
     },
     [agent, liveAi, settings, showToast]
   );

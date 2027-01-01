@@ -115,7 +115,11 @@ export class WavVadRecorder {
   private lastVoiceTime = 0;
   private recordStartTime = 0;
   private silenceMs = 1500;
+  private baseThreshold = 0.022;
   private threshold = 0.022;
+  private calibrationSum = 0;
+  private calibrationFrames = 0;
+  private calibrationDone = false;
   private maxDurationMs = 14000;
   private noSpeechTimeoutMs = 10000;
 
@@ -179,8 +183,12 @@ export class WavVadRecorder {
     this.silenceMs = options.silenceMs ?? 1500;
     this.maxDurationMs = options.maxDurationMs ?? 14000;
     this.noSpeechTimeoutMs = options.noSpeechTimeoutMs ?? 10000;
-    this.threshold =
+    this.baseThreshold =
       options.sensitivity === 'high' ? 0.014 : options.sensitivity === 'low' ? 0.036 : 0.022;
+    this.threshold = this.baseThreshold;
+    this.calibrationSum = 0;
+    this.calibrationFrames = 0;
+    this.calibrationDone = false;
 
     this.sourceNode = this.audioCtx.createMediaStreamSource(this.stream);
     this.processorNode = this.audioCtx.createScriptProcessor(4096, 1, 1);
@@ -206,6 +214,23 @@ export class WavVadRecorder {
       this.callbacks?.onLevel(normalizedLevel);
 
       const now = performance.now();
+      const elapsed = now - this.recordStartTime;
+
+      // Dynamic ambient noise floor calibration during the first ~220ms
+      // Prevents TV or running bathroom faucet noise from keeping VAD stuck open
+      if (!this.calibrationDone) {
+        if (elapsed < 220) {
+          this.calibrationSum += rms;
+          this.calibrationFrames += 1;
+        } else {
+          const ambientRms =
+            this.calibrationFrames > 0 ? this.calibrationSum / this.calibrationFrames : 0;
+          const adaptive = Math.min(0.085, ambientRms * 2.15 + 0.008);
+          this.threshold = Math.max(this.baseThreshold, adaptive);
+          this.calibrationDone = true;
+        }
+      }
+
       if (rms >= this.threshold) {
         if (!this.speechDetected) {
           this.speechDetected = true;
@@ -214,8 +239,6 @@ export class WavVadRecorder {
         }
         this.lastVoiceTime = now;
       }
-
-      const elapsed = now - this.recordStartTime;
       if (this.speechDetected) {
         const spokenMs = now - this.speechStartTime;
         const silentFor = now - this.lastVoiceTime;

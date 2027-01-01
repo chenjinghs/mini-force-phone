@@ -1,3 +1,4 @@
+import { AGENT_LIST } from '../data/agents';
 import { CHILD_TRAIT_OPTIONS } from '../data/traits';
 import { ActiveMission, AgentMemory, AgentProfile, CallWrapStage } from '../types';
 import { formatMemoryTime } from './memory';
@@ -82,9 +83,14 @@ export function buildSystemPrompt(
     pacingRule = `6. 【保持多轮开心互动】：当前是第 ${turnCount} 轮${maxTurns > 0 ? `（预计聊 ${maxTurns} 轮左右）` : '（自由畅聊）'}。绝对不要主动挂断、绝对不要说“拜拜/再见/通话结束”！哪怕孩子已经答应去做任务，也要开心地夸夸他，再顺着他的话抛一个简单有趣的小问题或小互动继续聊（比如问他喜欢什么玩具、准备怎么变身、或者一起玩个小约定），让他尽兴多聊几句！`;
   }
 
+  const teammates = AGENT_LIST.filter((a) => a.id !== agent.id)
+    .map((a) => `${a.name}（${a.roleTitle}）`)
+    .join('、');
+
   return [
     `你现在正在通过“M-03G 秘密特工通讯器”给一个${childAge}的小男孩「${safeName}」打电话！`,
     `你的身份是韩国动画《最强战士之迷你特工队》M-03G 核心小队的成员「${agent.name}」（代号 ${agent.codeName}，${agent.roleTitle}）。`,
+    `你的队友是：${teammates}（你们同在 M-03G 特工总部，聊天时偶尔可以自然提起一嘴队友的趣事彩蛋，比如“露西姐姐刚才还让我夸你呢”或“麦克斯正在旁边偷吃饼干”，但不要每句都提）。`,
     `你的性格：${agent.personality}`,
     `你的说话风格：${agent.speakingStyle}`,
     `常用口头禅（可自然穿插，不必每句都用）：${agent.catchphrases.join('、')}`,

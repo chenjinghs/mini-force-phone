@@ -3,6 +3,25 @@ import { AgentId, AppSettings, CustomAvatarMap, ProviderId } from '../types';
 
 const SETTINGS_KEY = 'm03g_settings_v1';
 const AVATARS_KEY = 'm03g_custom_avatars_v1';
+const STARS_KEY = 'm03g_energy_stars_v1';
+
+export function loadEnergyStars(): number {
+  try {
+    const raw = localStorage.getItem(STARS_KEY);
+    const n = raw ? Number(raw) : 0;
+    return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function saveEnergyStars(stars: number): void {
+  try {
+    localStorage.setItem(STARS_KEY, String(Math.max(0, Math.floor(stars))));
+  } catch {
+    // Ignore
+  }
+}
 
 export function getDefaultVoicesForProvider(provider: ProviderId): Record<AgentId, string> {
   const key = provider === 'siliconflow' ? 'siliconflow' : provider === 'custom' ? 'custom' : 'zhipu';

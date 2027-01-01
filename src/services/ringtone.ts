@@ -1,7 +1,8 @@
+import { AgentId } from '../types';
+
 /**
- * Synthesizes futuristic M-03G secret communicator ringtones, tactile cues,
- * and lifelike waiting ambience (gentle vocal-tract breathing + soft HQ radio telemetry)
- * using pure Web Audio API — zero external audio dependencies.
+ * Synthesizes futuristic M-03G secret communicator ringtones, per-agent hero FX,
+ * tactile cues, victory fanfare, and lifelike waiting ambience using pure Web Audio API.
  */
 
 class SoundEngine {
@@ -139,6 +140,63 @@ class SoundEngine {
     this.playTone(659.25, 0.0, 0.1, 0.18, 'sine');
     this.playTone(987.77, 0.09, 0.18, 0.2, 'sine');
     this.safeVibrate(50);
+  }
+
+  /** Signature 0.4s hero entry sound FX tailored to each M-03G squad member. */
+  playAgentIntroFx(agentId: AgentId): void {
+    this.unlock();
+    if (!this.ctx) return;
+
+    if (agentId === 'volt') {
+      // Electric lightning rapid ascending zap
+      this.playTone(523.25, 0.0, 0.07, 0.16, 'sawtooth');
+      this.playTone(783.99, 0.06, 0.07, 0.16, 'sawtooth');
+      this.playTone(1174.66, 0.12, 0.08, 0.18, 'triangle');
+      this.playTone(1567.98, 0.19, 0.18, 0.2, 'sine');
+      this.safeVibrate([40, 30, 60]);
+    } else if (agentId === 'sammy') {
+      // Sleek tactical sniper radar lock-on triple ping
+      this.playTone(987.77, 0.0, 0.07, 0.15, 'sine');
+      this.playTone(1318.51, 0.09, 0.07, 0.17, 'sine');
+      this.playTone(1760.0, 0.18, 0.2, 0.19, 'triangle');
+      this.safeVibrate([35, 35, 45]);
+    } else if (agentId === 'lucy') {
+      // Sparkling crystal shield shimmer arpeggio
+      this.playTone(1046.5, 0.0, 0.11, 0.14, 'sine');
+      this.playTone(1318.51, 0.08, 0.11, 0.15, 'sine');
+      this.playTone(1567.98, 0.16, 0.12, 0.16, 'sine');
+      this.playTone(2093.0, 0.24, 0.22, 0.17, 'triangle');
+      this.safeVibrate(45);
+    } else {
+      // Max: heroic heavy power punch thump + triumphant brassy triad
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(165, now);
+      osc.frequency.exponentialRampToValueAtTime(52, now + 0.18);
+      gain.gain.setValueAtTime(0.32, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.24);
+
+      this.playTone(392.0, 0.14, 0.12, 0.18, 'triangle');
+      this.playTone(523.25, 0.23, 0.2, 0.2, 'triangle');
+      this.safeVibrate([80, 40, 60]);
+    }
+  }
+
+  /** Joyful victory fanfare played when the child completes a task challenge & earns a star! */
+  playVictoryFanfare(): void {
+    this.unlock();
+    this.playTone(523.25, 0.0, 0.13, 0.2, 'triangle'); // C5
+    this.playTone(659.25, 0.12, 0.13, 0.21, 'triangle'); // E5
+    this.playTone(783.99, 0.24, 0.13, 0.22, 'triangle'); // G5
+    this.playTone(1046.5, 0.37, 0.38, 0.25, 'triangle'); // C6
+    this.playTone(1318.51, 0.48, 0.32, 0.18, 'sine'); // E6 sparkle
+    this.safeVibrate([70, 50, 70, 50, 140]);
   }
 
   playListeningCue(): void {

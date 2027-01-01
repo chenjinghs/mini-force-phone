@@ -13,6 +13,7 @@ import {
   Radio,
   Settings,
   Sparkles,
+  Star,
   User,
   X,
 } from 'lucide-react';
@@ -43,6 +44,7 @@ interface ParentConsoleProps {
   onLaunchCall: () => void;
   isFullscreen: boolean;
   onToggleFullscreen: () => void;
+  energyStars: number;
 }
 
 const DELAY_OPTIONS = [
@@ -81,6 +83,7 @@ export const ParentConsole: React.FC<ParentConsoleProps> = ({
   onLaunchCall,
   isFullscreen,
   onToggleFullscreen,
+  energyStars,
 }) => {
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [showPersonality, setShowPersonality] = useState(false);
@@ -199,6 +202,12 @@ export const ParentConsole: React.FC<ParentConsoleProps> = ({
               className="flex-1 bg-transparent text-sm font-bold text-white focus:outline-none placeholder:text-slate-600"
             />
             <span className="text-[11px] text-slate-500 shrink-0">{settings.childAge}</span>
+            {energyStars > 0 && (
+              <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-[11px] font-black text-amber-300 shrink-0">
+                <Star className="w-3 h-3 fill-amber-300 text-amber-300" />
+                {energyStars}
+              </span>
+            )}
           </div>
 
           <button
